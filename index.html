@@ -1,0 +1,1969 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>歩行支援AI - AR Combiner HUD</title>
+    
+    <link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
+    <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+
+    <!-- ブラウザ内AI物体検知（TensorFlow.js + COCO-SSD） -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+
+    <style>
+        :root {
+            --hud-cyan: #00f3ff;
+            --hud-green: #08f78f;
+            --hud-yellow: #ffea00;
+            --hud-red: #ff2a6d;
+            --hud-bg: rgba(5, 10, 18, 0.88);
+            --hud-border: rgba(0, 243, 255, 0.35);
+        }
+        * { box-sizing: border-box; }
+        html, body {
+            height: 100dvh;
+            margin: 0;
+            overflow: hidden;
+            background-color: #000000;
+        }
+        body {
+            font-family: 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            padding: 12px;
+            color: #fff;
+            position: relative;
+            display: flex; flex-direction: column;
+            transition: transform 0.25s ease;
+        }
+
+        /* アクリル板斜め投影用の鏡像反転クラス */
+        body.mirror-x { transform: scaleX(-1); }
+        body.mirror-y { transform: scaleY(-1); }
+        body.mirror-xy { transform: scale(-1, -1); }
+
+        .hud-container {
+            width: 100%; max-width: none;
+            flex: 1; min-height: 0;
+            display: flex; flex-direction: column; gap: 12px;
+        }
+        #video, #canvas, #flowCanvas { display: none; }
+
+        /* トップバー（音声ステータス ＋ 警報音・正面補正・投影ボタン） */
+        .hud-top-wrapper {
+            display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+        }
+        .hud-top-bar {
+            flex: 1; min-width: 0;
+            background: var(--hud-bg); border: 1px solid var(--hud-cyan);
+            border-radius: 20px; padding: 10px 18px; text-align: center;
+            font-size: 1.05rem; color: var(--hud-cyan); font-weight: bold;
+            letter-spacing: 1.2px; box-shadow: 0 0 12px rgba(0, 243, 255, 0.25);
+            word-break: keep-all; overflow-wrap: break-word;
+        }
+        .proj-btn {
+            background: rgba(0, 243, 255, 0.12);
+            border: 1px solid var(--hud-cyan);
+            color: var(--hud-cyan);
+            border-radius: 16px;
+            padding: 10px 12px;
+            font-size: 0.82rem;
+            font-weight: bold;
+            cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
+            transition: all 0.2s;
+        }
+        .proj-btn:hover { background: rgba(0, 243, 255, 0.3); color: #fff; }
+        .proj-btn.calib-btn {
+            border-color: var(--hud-green);
+            color: var(--hud-green);
+            background: rgba(8, 247, 143, 0.12);
+        }
+        .proj-btn.calib-btn:hover { background: rgba(8, 247, 143, 0.3); color: #fff; }
+        .proj-btn.alarm-on {
+            border-color: var(--hud-yellow);
+            color: var(--hud-yellow);
+            background: rgba(255, 234, 0, 0.14);
+        }
+        .proj-btn.alarm-off {
+            border-color: #667;
+            color: #889;
+            background: rgba(255, 255, 255, 0.05);
+        }
+
+        .pulse { animation: pulse-animation 2s infinite; }
+        @keyframes pulse-animation {
+            0% { box-shadow: 0 0 0 0px rgba(0, 243, 255, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(0, 243, 255, 0); }
+            100% { box-shadow: 0 0 0 0px rgba(0, 243, 255, 0); }
+        }
+
+        /* 待機ダッシュボード */
+        .start-dashboard {
+            flex: 1; min-height: 0;
+            display: grid; grid-template-columns: auto 1fr minmax(380px, 36vw);
+            gap: 24px; align-items: stretch; padding: 4px 0;
+        }
+        .time-widget {
+            display: flex; flex-direction: column; justify-content: center;
+            padding: 8px; max-width: 100%;
+        }
+        .digital-time-row {
+            display: flex; align-items: baseline;
+            font-family: 'Courier New', Courier, monospace;
+            font-weight: bold; color: #fff; line-height: 1;
+            text-shadow: 0 0 18px rgba(0, 243, 255, 0.35);
+            white-space: nowrap;
+        }
+        #digitalClockMain {
+            font-size: clamp(4.8rem, 11vw, 8.8rem);
+            letter-spacing: 4px;
+        }
+        #digitalClockSec {
+            font-size: clamp(2.2rem, 5vw, 4rem);
+            color: var(--hud-cyan); margin-left: 8px;
+        }
+        .date-weather-row {
+            display: flex; align-items: center; flex-wrap: wrap; gap: 22px;
+            margin-top: 18px;
+            font-size: clamp(1.3rem, 2.2vw, 1.85rem);
+            font-weight: 600;
+            color: #d8e6f0; letter-spacing: 1px;
+        }
+        #cityWeatherDisplay {
+            color: var(--hud-cyan); font-family: 'Courier New', Courier, monospace;
+        }
+
+        .hud-column {
+            display: flex; flex-direction: column; gap: 12px;
+            width: 100%; min-width: 0; min-height: 0;
+        }
+        .start-dashboard .hud-card {
+            flex: 1; min-height: 0;
+            display: flex; flex-direction: column; justify-content: center;
+        }
+
+        .hud-card {
+            background: var(--hud-bg); border: 1px solid var(--hud-border);
+            border-left: 5px solid var(--hud-cyan); border-radius: 14px;
+            padding: 18px 22px;
+            width: 100%;
+        }
+        .hud-card.danger-card {
+            border-left-color: var(--hud-red); border-color: rgba(255, 42, 109, 0.65);
+            background: rgba(42, 5, 14, 0.92);
+            box-shadow: 0 0 16px rgba(255, 42, 109, 0.35);
+        }
+        .hud-card.translation-card {
+            border-left-color: var(--hud-green);
+        }
+
+        .hud-title { font-size: 0.9rem; color: #88a0b0; text-transform: uppercase; letter-spacing: 1.2px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+        .hud-val { font-size: clamp(1.25rem, 2vw, 1.6rem); font-weight: 600; color: #fff; line-height: 1.4; word-break: break-word; }
+        .hud-val.danger { color: var(--hud-red); text-shadow: 0 0 10px rgba(255, 42, 109, 0.8); }
+
+        /* 接近度プログレスゲージ */
+        .proximity-bar-wrap {
+            width: 100%;
+            height: 8px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 4px;
+            margin-top: 8px;
+            overflow: hidden;
+        }
+        .proximity-bar-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--hud-green);
+            border-radius: 4px;
+            transition: width 0.2s ease, background-color 0.2s ease;
+        }
+        .prox-pct-label {
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 0.8rem;
+            color: var(--hud-cyan);
+        }
+
+        .hud-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+        .hud-tag { font-size: 0.88rem; padding: 4px 10px; border-radius: 6px; background: rgba(0, 243, 255, 0.12); border: 1px solid var(--hud-cyan); color: var(--hud-cyan); }
+        .hud-tag.danger { background: rgba(255, 42, 109, 0.22); border-color: var(--hud-red); color: #ff80a8; font-weight: bold; }
+
+        /* ナビダッシュボード：左（進行・目的地・3D AR矢印＋ミニマップ） / 右（障害物・翻訳） */
+        .nav-dashboard {
+            flex: 1; min-height: 0;
+            display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 14px;
+            align-items: stretch;
+        }
+        .nav-dashboard .hud-column:last-child .hud-card {
+            flex: 1; min-height: 0;
+            display: flex; flex-direction: column; justify-content: center;
+            overflow: hidden;
+        }
+        .nav-banner {
+            background: linear-gradient(135deg, #005c42, #00875a); border-radius: 12px;
+            padding: 12px 16px; display: flex; align-items: center; gap: 14px;
+            box-shadow: 0 4px 12px rgba(0, 243, 255, 0.25); border: 1px solid var(--hud-cyan);
+            min-height: 68px; flex-shrink: 0;
+        }
+        .nav-arrow-icon { font-size: 2.2rem; font-weight: bold; color: #fff; min-width: 40px; text-align: center; }
+        .nav-text-container { display: flex; flex-direction: column; min-width: 0; }
+        .nav-main-msg { font-size: 1.1rem; font-weight: bold; color: #ffffff; line-height: 1.3; }
+
+        .hud-input-group { display: flex; gap: 6px; margin-top: 8px; }
+        .hud-input-group input {
+            flex: 1; min-width: 0; background: #000; border: 1px solid var(--hud-border);
+            color: #fff; padding: 7px 10px; border-radius: 6px; font-size: 0.9rem;
+        }
+        .hud-input-group button {
+            background: var(--hud-cyan); color: #000; border: none;
+            padding: 7px 12px; border-radius: 6px; font-weight: bold; cursor: pointer;
+            white-space: nowrap;
+        }
+
+        /* AR誘導ビュー（3D立体矢印 ＋ 2Dミニマップ並列表示） */
+        .ar-nav-stage {
+            flex: 1; min-height: 80px;
+            display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 10px;
+            align-items: stretch;
+        }
+        .ar-arrow-box {
+            background: #000000;
+            border: 1px solid rgba(0, 243, 255, 0.35);
+            border-radius: 12px;
+            position: relative;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            overflow: hidden;
+            perspective: 440px;
+        }
+        .ar-hud-label {
+            position: absolute; top: 8px; left: 10px;
+            font-size: 0.7rem; color: var(--hud-cyan);
+            letter-spacing: 1px; font-weight: bold;
+            display: flex; align-items: center; gap: 5px;
+        }
+        .track-dot {
+            width: 8px; height: 8px; border-radius: 50%;
+            background: #555; display: inline-block;
+            transition: background 0.15s, box-shadow 0.15s;
+        }
+        .track-dot.active {
+            background: var(--hud-green);
+            box-shadow: 0 0 8px var(--hud-green);
+        }
+        .ar-heading-badge {
+            position: absolute; top: 8px; right: 10px;
+            font-size: 0.7rem; color: #88a0b0;
+            font-family: 'Courier New', Courier, monospace;
+        }
+
+        /* 室内テスト用 基準方角（N/E/S/W）クイック切替バー */
+        .indoor-dir-bar {
+            position: absolute; left: 8px; bottom: 8px;
+            display: flex; gap: 3px; z-index: 5;
+        }
+        .dir-chip {
+            background: rgba(0, 243, 255, 0.1);
+            border: 1px solid rgba(0, 243, 255, 0.35);
+            color: #88a0b0;
+            font-size: 0.65rem;
+            font-weight: bold;
+            padding: 2px 5px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .dir-chip:hover, .dir-chip.selected {
+            background: var(--hud-cyan);
+            color: #000;
+            border-color: #fff;
+        }
+
+        .ar-3d-plane {
+            transform: rotateX(46deg);
+            transform-style: preserve-3d;
+            display: flex; align-items: center; justify-content: center;
+            width: 100%; height: 74%;
+            position: relative;
+        }
+        .ar-compass-ring {
+            position: absolute;
+            width: min(195px, 68%);
+            aspect-ratio: 1 / 1;
+            border: 2px dashed rgba(0, 243, 255, 0.35);
+            border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            transition: transform 0.1s linear;
+            pointer-events: none;
+        }
+        .ar-compass-ring span {
+            position: absolute; font-size: 0.72rem; font-weight: bold; color: rgba(0, 243, 255, 0.7);
+        }
+        .ar-compass-ring .c-n { top: 2px; color: var(--hud-red); }
+        .ar-compass-ring .c-e { right: 5px; }
+        .ar-compass-ring .c-s { bottom: 2px; }
+        .ar-compass-ring .c-w { left: 5px; }
+
+        #arArrowSvg {
+            width: min(155px, 50%);
+            height: auto;
+            filter: drop-shadow(0 0 14px rgba(0, 243, 255, 0.95));
+            transition: transform 0.1s linear;
+            animation: ar-float 1.8s ease-in-out infinite;
+        }
+        @keyframes ar-float {
+            0%, 100% { translate: 0 0; }
+            50% { translate: 0 -6px; }
+        }
+        .ar-turn-info {
+            position: absolute; bottom: 8px; right: 10px;
+            font-size: 1.0rem; font-weight: bold;
+            color: var(--hud-green);
+            text-shadow: 0 0 10px rgba(8, 247, 143, 0.7);
+            letter-spacing: 0.8px;
+        }
+
+        #map {
+            width: 100%; height: 100%; min-height: 60px;
+            border-radius: 12px; border: 1px solid var(--hud-cyan); background: #000;
+        }
+        .user-marker { width: 20px; height: 20px; background-color: #00f3ff; border: 3px solid #ffffff; border-radius: 50%; box-shadow: 0 0 14px #00f3ff; }
+
+        /* 候補カードリスト */
+        .candidate-card-list {
+            display: flex; flex-direction: column; gap: 6px; margin-top: 8px;
+        }
+        .candidate-item {
+            background: rgba(0, 243, 255, 0.08); border: 1px solid var(--hud-cyan);
+            border-radius: 8px; padding: 7px 12px; display: flex; justify-content: space-between;
+            align-items: center; cursor: pointer; transition: all 0.2s ease;
+            min-width: 0;
+        }
+        .candidate-item:hover {
+            background: rgba(0, 243, 255, 0.25); border-color: #fff;
+        }
+        .candidate-id {
+            background: var(--hud-cyan); color: #000; font-weight: bold;
+            border-radius: 50%; width: 22px; height: 22px; display: flex;
+            align-items: center; justify-content: center; font-size: 0.8rem; flex-shrink: 0;
+        }
+        .candidate-name {
+            font-weight: bold; font-size: 0.95rem; color: #fff; flex: 1; margin-left: 8px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .candidate-dist { color: var(--hud-yellow); font-size: 0.82rem; font-weight: bold; margin-left: 6px; white-space: nowrap; flex-shrink: 0; }
+
+        .hide-mode { display: none !important; }
+
+        /* 狭い画面・スマホ縦画面時 */
+        @media (max-width: 1050px) {
+            body { padding: 8px; }
+            .hud-container { gap: 8px; }
+            .hud-top-wrapper { gap: 5px; }
+            .hud-top-bar { font-size: 0.8rem; padding: 7px 9px; letter-spacing: 0.3px; }
+            .proj-btn { padding: 7px 8px; font-size: 0.72rem; }
+
+            .start-dashboard {
+                grid-template-columns: 1fr;
+                grid-template-rows: auto 1fr;
+                gap: 10px;
+                padding: 0;
+            }
+            .start-dashboard > div:nth-child(2) { display: none; }
+            .time-widget {
+                padding: 4px; align-items: center; text-align: center;
+            }
+            #digitalClockMain { font-size: clamp(3.4rem, 18vw, 5.6rem); letter-spacing: 2px; }
+            #digitalClockSec { font-size: clamp(1.7rem, 9vw, 2.8rem); margin-left: 4px; }
+            .date-weather-row {
+                margin-top: 6px; font-size: clamp(1rem, 4.5vw, 1.35rem); gap: 12px; justify-content: center;
+            }
+
+            .nav-dashboard {
+                grid-template-columns: 1.25fr 0.75fr;
+                gap: 8px;
+            }
+            .hud-column { gap: 8px; }
+            .hud-card { padding: 10px 12px; border-radius: 10px; }
+            .hud-title { font-size: 0.72rem; margin-bottom: 4px; letter-spacing: 0.5px; }
+            .hud-val { font-size: clamp(0.95rem, 3.2vw, 1.25rem); line-height: 1.3; }
+            .proximity-bar-wrap { height: 6px; margin-top: 6px; }
+            .hud-tags { margin-top: 6px; gap: 4px; }
+            .hud-tag { font-size: 0.75rem; padding: 2px 6px; }
+
+            .candidate-card-list {
+                display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 6px;
+            }
+            .candidate-item { padding: 5px 8px; border-radius: 6px; }
+            .candidate-id { width: 19px; height: 19px; font-size: 0.75rem; }
+            .candidate-name { font-size: 0.82rem; margin-left: 5px; }
+            .candidate-dist { font-size: 0.72rem; margin-left: 4px; }
+
+            .nav-banner { padding: 8px 10px; gap: 8px; min-height: 48px; }
+            .nav-arrow-icon { font-size: 1.5rem; min-width: 26px; }
+            .nav-main-msg { font-size: 0.86rem; line-height: 1.25; }
+
+            .hud-input-group { margin-top: 6px; gap: 4px; }
+            .hud-input-group input { padding: 5px 8px; font-size: 0.8rem; }
+            .hud-input-group button { padding: 5px 8px; font-size: 0.8rem; }
+
+            .ar-turn-info { font-size: 0.85rem; }
+            #arArrowSvg { width: min(115px, 48%); }
+        }
+
+        /* 4分割ウィンドウなど縦幅が低い画面（高さ620px以下）用の超コンパクトモード */
+        @media (max-height: 620px) {
+            body { padding: 6px; }
+            .hud-container { gap: 6px; }
+            .hud-top-wrapper { gap: 4px; }
+            .hud-top-bar { padding: 5px 8px; font-size: 0.74rem; border-radius: 12px; }
+            .proj-btn { padding: 5px 6px; font-size: 0.68rem; border-radius: 10px; }
+            .hud-column { gap: 6px; }
+            .hud-card { padding: 6px 10px; border-radius: 8px; border-left-width: 4px; }
+            .hud-title { font-size: 0.65rem; margin-bottom: 2px; }
+            .hud-val { font-size: 0.9rem; line-height: 1.2; }
+            .proximity-bar-wrap { height: 5px; margin-top: 4px; }
+            .hud-tags { margin-top: 4px; gap: 4px; }
+            .hud-tag { font-size: 0.7rem; padding: 1px 5px; }
+
+            .candidate-card-list { gap: 4px; margin-top: 4px; }
+            .candidate-item { padding: 4px 6px; }
+            .candidate-id { width: 17px; height: 17px; font-size: 0.7rem; }
+            .candidate-name { font-size: 0.76rem; margin-left: 4px; }
+            .candidate-dist { font-size: 0.68rem; }
+
+            .nav-banner { padding: 5px 8px; min-height: 36px; gap: 8px; border-radius: 8px; }
+            .nav-banner .hud-title { display: none; }
+            .nav-arrow-icon { font-size: 1.25rem; min-width: 20px; }
+            .nav-main-msg { font-size: 0.8rem; line-height: 1.2; }
+
+            .hud-input-group { margin-top: 4px; gap: 4px; }
+            .hud-input-group input { padding: 3px 6px; font-size: 0.75rem; }
+            .hud-input-group button { padding: 3px 8px; font-size: 0.75rem; }
+
+            .ar-nav-stage { gap: 6px; min-height: 45px; }
+            .ar-hud-label, .ar-heading-badge { font-size: 0.58rem; top: 3px; }
+            .indoor-dir-bar { left: 4px; bottom: 3px; gap: 2px; }
+            .dir-chip { font-size: 0.56rem; padding: 1px 3px; }
+            .ar-turn-info { font-size: 0.74rem; bottom: 3px; right: 6px; }
+            #arArrowSvg { width: 72px; }
+            #map { min-height: 40px; border-radius: 8px; }
+            .user-marker { width: 15px; height: 15px; border-width: 2px; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="hud-container">
+    <div class="hud-top-wrapper">
+        <div class="hud-top-bar pulse" id="micStatus">「Hey, Beki」または「なんて書いている？」とお話しください</div>
+        <button class="proj-btn alarm-on" id="alarmToggleBtn" onclick="toggleProximityAlarm()" title="接近警報音（ピピピピ）のON/OFF">警報音: ON</button>
+        <button class="proj-btn calib-btn" onclick="recalibrateHeading()" title="今向いている方向を正面（0°）としてリセット">正面補正</button>
+        <button class="proj-btn" id="mirrorToggleBtn" onclick="cycleMirrorMode()" title="アクリル板投影用の鏡像反転を切り替え">投影: 通常</button>
+    </div>
+
+    <div class="start-dashboard" id="startDashboard">
+        <!-- 左側：特大デジタル時計＆日付・天気 -->
+        <div class="time-widget">
+            <div class="digital-time-row">
+                <span id="digitalClockMain">10:11</span>
+                <span id="digitalClockSec">:56</span>
+            </div>
+            <div class="date-weather-row">
+                <span id="compactDateDisplay">12月1日 (火)</span>
+                <span id="cityWeatherDisplay">Oita: +24°C</span>
+            </div>
+        </div>
+
+        <!-- 中央：前方視界確保用透過スペース -->
+        <div></div>
+
+        <!-- 右側：障害物検知＆カメラ翻訳カード -->
+        <div class="hud-column">
+            <div class="hud-card" id="startDangerCard">
+                <div class="hud-title">
+                    <span>障害物検知 / OBSTACLE</span>
+                    <span class="prox-pct-label" id="startProxLabel">接近度 0%</span>
+                </div>
+                <div class="hud-val" id="startDetectorMsg">AIモデル準備中...</div>
+                <div class="proximity-bar-wrap">
+                    <div class="proximity-bar-fill" id="startProxBar"></div>
+                </div>
+                <div class="hud-tags" id="startObjectTags"></div>
+            </div>
+            <div class="hud-card translation-card" id="startTransCard">
+                <div class="hud-title" style="color: var(--hud-green);">カメラ翻訳 / TRANSLATION</div>
+                <div class="hud-val" id="startTransMsg">---</div>
+                <div class="hud-tags" id="startTransTags"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="nav-dashboard hide-mode" id="navDashboard">
+        <!-- 左カラム：進行方向＋目的地＋AR3D矢印＆ミニマップ -->
+        <div class="hud-column">
+            <div class="nav-banner hide-mode" id="navBanner">
+                <div class="nav-arrow-icon" id="navArrow"></div>
+                <div class="nav-text-container">
+                    <div class="hud-title" style="color: #a3e0c0;">進行方向 / ACTION</div>
+                    <div class="nav-main-msg" id="navMsg"></div>
+                </div>
+            </div>
+
+            <div class="hud-card" style="flex-shrink: 0;">
+                <div class="hud-title">目的地 / DESTINATION</div>
+                <div class="hud-val" id="destDisplay" style="color: var(--hud-cyan);">未設定</div>
+                
+                <div class="candidate-card-list hide-mode" id="candidateList"></div>
+
+                <div class="hud-input-group">
+                    <input type="text" id="manualDest" placeholder="手動入力">
+                    <button onclick="setManualDestination()">設定</button>
+                    <button onclick="exitNavigation()" style="background: var(--hud-red); color: #fff;">終了</button>
+                </div>
+            </div>
+
+            <!-- 3D AR立体矢印 ＋ ミニマップ並列ステージ -->
+            <div class="ar-nav-stage">
+                <div class="ar-arrow-box">
+                    <div class="ar-hud-label">
+                        <span class="track-dot" id="camTrackDot"></span>
+                        <span>AR HUD</span>
+                    </div>
+                    <div class="ar-heading-badge" id="arHeadingInfo">CAM STANDBY</div>
+                    
+                    <div class="ar-3d-plane">
+                        <div class="ar-compass-ring" id="arCompassRing">
+                            <span class="c-n">N</span>
+                            <span class="c-e">E</span>
+                            <span class="c-s">S</span>
+                            <span class="c-w">W</span>
+                        </div>
+                        <svg id="arArrowSvg" viewBox="0 0 120 140" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <!-- 外周グローライン -->
+                            <path d="M60 8 L108 66 H80 V130 H40 V66 H12 L60 8 Z"
+                                  fill="rgba(0, 243, 255, 0.22)"
+                                  stroke="#00f3ff" stroke-width="5" stroke-linejoin="round"/>
+                            <!-- 内側コア矢印 -->
+                            <path d="M60 22 L92 60 H72 V118 H48 V60 H28 L60 22 Z"
+                                  fill="#08f78f" opacity="0.9"/>
+                        </svg>
+                    </div>
+
+                    <!-- 室内テスト用 基準方角ボタン（北・東・南・西） -->
+                    <div class="indoor-dir-bar" title="室内テスト用：今向いている方角（北/東/南/西）をセット">
+                        <button class="dir-chip" onclick="setIndoorBaseHeading(0, this)">N</button>
+                        <button class="dir-chip" onclick="setIndoorBaseHeading(90, this)">E</button>
+                        <button class="dir-chip" onclick="setIndoorBaseHeading(180, this)">S</button>
+                        <button class="dir-chip" onclick="setIndoorBaseHeading(270, this)">W</button>
+                    </div>
+
+                    <div class="ar-turn-info" id="arTurnText">ルート待機中</div>
+                </div>
+
+                <div id="map"></div>
+            </div>
+        </div>
+
+        <!-- 右カラム：障害物検知＋カメラ翻訳 -->
+        <div class="hud-column">
+            <div class="hud-card" id="navDangerCard">
+                <div class="hud-title">
+                    <span>障害物検知 / OBSTACLE</span>
+                    <span class="prox-pct-label" id="navProxLabel">接近度 0%</span>
+                </div>
+                <div class="hud-val" id="navDetectorMsg">AIモデル準備中...</div>
+                <div class="proximity-bar-wrap">
+                    <div class="proximity-bar-fill" id="navProxBar"></div>
+                </div>
+                <div class="hud-tags" id="navObjectTags"></div>
+            </div>
+            <div class="hud-card translation-card" id="navTransCard">
+                <div class="hud-title" style="color: var(--hud-green);">カメラ翻訳 / TRANSLATION</div>
+                <div class="hud-val" id="navTransMsg">---</div>
+                <div class="hud-tags" id="navTransTags"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<video id="video" autoplay playsinline></video>
+<canvas id="canvas"></canvas>
+<canvas id="flowCanvas"></canvas>
+
+<script>
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+
+    /* =========================================================================
+       近接警報システム（危険時 Lv.2以上／至近急接近 のみ「ピピピピ」電子音が鳴る）
+       ========================================================================= */
+    let alarmEnabled = true;
+    let audioCtx = null;
+    let currentProximityLevel = 0.0;
+    let localAiProximityLevel = 0.0;
+    let visualLoomingLevel = 0.0;
+    let isLocalDangerActive = false;
+    let lastBeepTime = 0;
+
+    function ensureAudioContext() {
+        if (!audioCtx) {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (AudioContextClass) {
+                audioCtx = new AudioContextClass();
+            }
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+        }
+    }
+
+    window.addEventListener('pointerdown', ensureAudioContext, { once: false });
+
+    function toggleProximityAlarm() {
+        ensureAudioContext();
+        alarmEnabled = !alarmEnabled;
+        const btn = document.getElementById('alarmToggleBtn');
+        if (alarmEnabled) {
+            btn.innerText = "警報音: ON";
+            btn.className = "proj-btn alarm-on";
+            playSonarBeep(0.68);
+        } else {
+            btn.innerText = "警報音: OFF";
+            btn.className = "proj-btn alarm-off";
+        }
+    }
+
+    function playSonarBeep(level) {
+        if (!alarmEnabled || isSpeaking) return;
+        ensureAudioContext();
+        if (!audioCtx || audioCtx.state !== 'running') return;
+
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        const freq = 900 + Math.min(1, Math.max(0, level)) * 650;
+        const duration = level >= 0.85 ? 0.055 : 0.075;
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.24, now + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start(now);
+        osc.stop(now + duration + 0.01);
+    }
+
+    function updateProximityUI(level) {
+        const pct = Math.round(Math.min(100, Math.max(0, level * 100)));
+        let barColor = "var(--hud-green)";
+        if (pct >= 75) barColor = "var(--hud-red)";
+        else if (pct >= 55) barColor = "var(--hud-yellow)";
+
+        ['startProxBar', 'navProxBar'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.style.width = `${pct}%`;
+                el.style.backgroundColor = barColor;
+            }
+        });
+        ['startProxLabel', 'navProxLabel'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.innerText = `接近度 ${pct}%`;
+                el.style.color = pct >= 75 ? "var(--hud-red)" : (pct >= 55 ? "var(--hud-yellow)" : "var(--hud-cyan)");
+            }
+        });
+    }
+
+    setInterval(() => {
+        const targetLevel = Math.max(localAiProximityLevel, visualLoomingLevel);
+        currentProximityLevel = currentProximityLevel * 0.45 + targetLevel * 0.55;
+        updateProximityUI(currentProximityLevel);
+
+        const isDangerNow = isLocalDangerActive || (visualLoomingLevel >= 0.65);
+        if (!alarmEnabled || !isDangerNow || currentProximityLevel < 0.55) return;
+
+        const clamped = Math.min(1.0, Math.max(0.55, currentProximityLevel));
+        const intervalMs = Math.round(380 - ((clamped - 0.55) / 0.45) * 285);
+
+        const nowMs = performance.now();
+        if (nowMs - lastBeepTime >= intervalMs) {
+            lastBeepTime = nowMs;
+            playSonarBeep(clamped);
+        }
+    }, 50);
+
+    /* =========================================================================
+       スマホブラウザ内AI物体検知（TensorFlow.js + COCO-SSD）
+       ========================================================================= */
+    let cocoModel = null;
+    let isDetectingLocal = false;
+
+    const LABEL_JA = {
+        person: "歩行者",
+        bicycle: "自転車",
+        car: "車",
+        motorcycle: "バイク",
+        bus: "バス",
+        truck: "トラック",
+        dog: "犬",
+        cat: "猫",
+        "traffic light": "信号機",
+        "stop sign": "一時停止標識",
+        bench: "ベンチ",
+        chair: "椅子",
+        "fire hydrant": "消火栓",
+        "potted plant": "植木鉢",
+        suitcase: "スーツケース",
+        backpack: "リュック"
+    };
+
+    const VEHICLE_CLASSES = new Set(["bicycle", "car", "motorcycle", "bus", "truck"]);
+
+    function renderLocalDetectorUI(detectorMsg, detectedObjects) {
+        ['startDetectorMsg', 'navDetectorMsg'].forEach((msgId, i) => {
+            const cardId = i === 0 ? 'startDangerCard' : 'navDangerCard';
+            const tagsId = i === 0 ? 'startObjectTags' : 'navObjectTags';
+            const detectorEl = document.getElementById(msgId);
+            const dangerCard = document.getElementById(cardId);
+            const tagsContainer = document.getElementById(tagsId);
+
+            if (detectorMsg) {
+                detectorEl.innerText = detectorMsg;
+                detectorEl.className = "hud-val danger";
+                dangerCard.className = "hud-card danger-card";
+            } else {
+                detectorEl.innerText = "異常なし";
+                detectorEl.className = "hud-val";
+                dangerCard.className = "hud-card";
+            }
+
+            tagsContainer.innerHTML = "";
+            detectedObjects.forEach(obj => {
+                const tag = document.createElement('span');
+                const lv = obj.danger_level;
+                tag.className = `hud-tag ${lv >= 2 ? 'danger' : ''}`;
+                if (lv === 3) {
+                    tag.style.borderColor = "#ff2a6d";
+                    tag.style.background = "rgba(255, 42, 109, 0.38)";
+                    tag.style.color = "#ffffff";
+                } else if (lv === 1) {
+                    tag.style.borderColor = "#ffea00";
+                    tag.style.color = "#ffea00";
+                }
+                const lvPrefix = lv > 0 ? `[Lv.${lv}] ` : "";
+                tag.innerText = `${lvPrefix}${obj.label} ${Math.round(obj.area_ratio * 100)}%`;
+                tagsContainer.appendChild(tag);
+            });
+        });
+    }
+
+    async function initLocalObjectDetector() {
+        if (typeof cocoSsd === "undefined") {
+            renderLocalDetectorUI(null, []);
+            return;
+        }
+        try {
+            cocoModel = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+            renderLocalDetectorUI(null, []);
+            startLocalDetectionLoop();
+        } catch (err) {
+            console.warn("Local COCO-SSD load failed:", err);
+            renderLocalDetectorUI(null, []);
+        }
+    }
+
+    function startLocalDetectionLoop() {
+        setInterval(async () => {
+            if (!cocoModel || isDetectingLocal || video.readyState !== video.HAVE_ENOUGH_DATA) return;
+            isDetectingLocal = true;
+            try {
+                const predictions = await cocoModel.detect(video, 6, 0.45);
+                const vw = video.videoWidth || 640;
+                const vh = video.videoHeight || 480;
+                const frameArea = vw * vh;
+
+                let maxProx = 0;
+                let hasDanger = false;
+                let topWarningMsg = null;
+                let highestScore = 0;
+                const detectedObjects = [];
+
+                predictions.forEach(pred => {
+                    const cls = pred.class;
+                    if (!LABEL_JA[cls]) return;
+
+                    const [bx, by, bw, bh] = pred.bbox;
+                    const areaRatio = Math.min(1.0, (bw * bh) / frameArea);
+                    const centerX = (bx + bw / 2) / vw;
+                    const isCenter = centerX >= 0.2 && centerX <= 0.8;
+                    const isVehicle = VEHICLE_CLASSES.has(cls);
+
+                    let lv = 0;
+                    let risk = areaRatio * (isVehicle ? 2.4 : 1.7);
+
+                    if ((isVehicle && areaRatio >= 0.14) || areaRatio >= 0.32) {
+                        lv = 3;
+                        risk = Math.max(risk, 0.95);
+                    } else if (((isVehicle && areaRatio >= 0.06) || (isCenter && areaRatio >= 0.14))) {
+                        lv = 2;
+                        risk = Math.max(risk, 0.68);
+                    } else if (areaRatio >= 0.04) {
+                        lv = 1;
+                        risk = Math.max(risk, 0.35);
+                    }
+
+                    const labelJa = LABEL_JA[cls];
+                    detectedObjects.push({
+                        label: labelJa,
+                        danger_level: lv,
+                        area_ratio: areaRatio
+                    });
+
+                    maxProx = Math.max(maxProx, Math.min(1.0, risk));
+                    if (lv >= 2) {
+                        hasDanger = true;
+                        if (risk > highestScore) {
+                            highestScore = risk;
+                            const dirHint = centerX < 0.38 ? "左前方" : (centerX > 0.62 ? "右前方" : "正面");
+                            topWarningMsg = `${dirHint}に${labelJa}が接近しています`;
+                        }
+                    }
+                });
+
+                localAiProximityLevel = maxProx;
+                isLocalDangerActive = hasDanger;
+                renderLocalDetectorUI(topWarningMsg, detectedObjects);
+            } catch (e) {
+                console.warn("Local detect error:", e);
+            } finally {
+                isDetectingLocal = false;
+            }
+        }, 250);
+    }
+
+    /* =========================================================================
+       プロジェクター斜め投影用の鏡像反転切り替え
+       ========================================================================= */
+    const MIRROR_MODES = [
+        { cls: "", label: "投影: 通常" },
+        { cls: "mirror-x", label: "投影: 左右反転" },
+        { cls: "mirror-y", label: "投影: 上下反転" },
+        { cls: "mirror-xy", label: "投影: 180°反転" }
+    ];
+    let mirrorIdx = Number(localStorage.getItem('arMirrorIdx') || 0) % MIRROR_MODES.length;
+
+    function applyMirrorMode() {
+        document.body.classList.remove('mirror-x', 'mirror-y', 'mirror-xy');
+        const mode = MIRROR_MODES[mirrorIdx];
+        if (mode.cls) document.body.classList.add(mode.cls);
+        document.getElementById('mirrorToggleBtn').innerText = mode.label;
+        localStorage.setItem('arMirrorIdx', String(mirrorIdx));
+    }
+    function cycleMirrorMode() {
+        mirrorIdx = (mirrorIdx + 1) % MIRROR_MODES.length;
+        applyMirrorMode();
+    }
+    applyMirrorMode();
+
+    let currentLat = 33.2382;
+    let currentLon = 131.6126;
+    let prevGpsLat = null;
+    let prevGpsLon = null;
+    let currentDestLat = null;
+    let currentDestLon = null;
+    let currentDestination = "";
+    let isSpeaking = false;
+    let isNavActive = false;
+    let isConfirmed = false;
+    let currentCandidates = [];
+    let lastSpokenText = "";
+    let hasAnnouncedCandidates = false;
+    let recognition = null;
+    let statusResetTimer = null;
+
+    let navEpoch = 0;
+    let currentAlternatives = [];
+    let detailsTarget = "";
+    let wakeResetDone = false;
+
+    let latestTranslatedText = "";
+    let latestOriginalText = "";
+    let isTranslatingPhoto = false;
+    let lastPhotoTriggerTime = 0;
+
+    let currentRoute = [];
+    let lastBearing = 0;
+    let smoothBearing = null;
+
+    let deviceHeading = null;
+    let visualYawOffset = 0;
+    let gpsCourseHeading = null;
+    let manualSimOffset = 0;
+    let targetRouteBearing = null;
+    let nextWaypointDist = null;
+    let trackDotTimer = null;
+
+    const SNAP_M = 25;
+    const LOOKAHEAD_M = 20;
+
+    function handleOrientation(event) {
+        let heading = null;
+        if (typeof event.webkitCompassHeading === "number") {
+            heading = event.webkitCompassHeading;
+        } else if (event.alpha !== null) {
+            heading = (360 - event.alpha) % 360;
+        }
+        if (heading !== null && !isNaN(heading)) {
+            deviceHeading = heading;
+            updateArArrowDisplay();
+        }
+    }
+    window.addEventListener("deviceorientationabsolute", handleOrientation, true);
+    window.addEventListener("deviceorientation", handleOrientation, true);
+
+    function setIndoorBaseHeading(deg, btnEl) {
+        gpsCourseHeading = deg;
+        visualYawOffset = 0;
+        manualSimOffset = 0;
+        document.querySelectorAll('.dir-chip').forEach(b => b.classList.remove('selected'));
+        if (btnEl) btnEl.classList.add('selected');
+        updateArArrowDisplay();
+    }
+
+    function recalibrateHeading() {
+        visualYawOffset = 0;
+        manualSimOffset = 0;
+        document.querySelectorAll('.dir-chip').forEach(b => b.classList.remove('selected'));
+        if (targetRouteBearing !== null) {
+            gpsCourseHeading = targetRouteBearing;
+        }
+        updateArArrowDisplay();
+    }
+
+    window.addEventListener("keydown", (e) => {
+        if (document.activeElement && document.activeElement.tagName === "INPUT") return;
+        if (e.key === "ArrowLeft") {
+            manualSimOffset = (manualSimOffset - 15 + 360) % 360;
+            updateArArrowDisplay();
+        } else if (e.key === "ArrowRight") {
+            manualSimOffset = (manualSimOffset + 15) % 360;
+            updateArArrowDisplay();
+        }
+    });
+
+    function getDirectionLabel(relAngle) {
+        const a = ((relAngle + 540) % 360) - 180;
+        if (Math.abs(a) <= 20) return "直進";
+        if (a > 20 && a <= 65) return "斜め右へ";
+        if (a > 65 && a <= 135) return "右折";
+        if (a < -20 && a >= -65) return "斜め左へ";
+        if (a < -65 && a >= -135) return "左折";
+        return "後ろ方向へUターン";
+    }
+
+    function updateArArrowDisplay() {
+        const arrowEl = document.getElementById('arArrowSvg');
+        const ringEl = document.getElementById('arCompassRing');
+        const turnTextEl = document.getElementById('arTurnText');
+        const headingBadge = document.getElementById('arHeadingInfo');
+        if (!arrowEl || !turnTextEl) return;
+
+        let currentUserHeading;
+        let modeTag;
+
+        if (deviceHeading !== null) {
+            currentUserHeading = (deviceHeading + manualSimOffset) % 360;
+            modeTag = `IMU ${Math.round(currentUserHeading)}°`;
+        } else {
+            const baseHeading = (gpsCourseHeading !== null)
+                ? gpsCourseHeading
+                : (targetRouteBearing !== null ? targetRouteBearing : 0);
+            currentUserHeading = (baseHeading + visualYawOffset + manualSimOffset + 360) % 360;
+            const yawSigned = Math.round(((visualYawOffset + manualSimOffset + 540) % 360) - 180);
+            modeTag = `向:${Math.round(currentUserHeading)}° (${yawSigned >= 0 ? '+' : ''}${yawSigned}°)`;
+        }
+
+        if (ringEl) {
+            ringEl.style.transform = `rotate(${-currentUserHeading}deg)`;
+        }
+
+        if (targetRouteBearing === null) {
+            arrowEl.style.transform = `rotate(0deg)`;
+            turnTextEl.innerText = isNavActive ? "ルート検索中..." : "ルート待機中";
+            headingBadge.innerText = modeTag;
+            return;
+        }
+
+        const relAngle = (targetRouteBearing - currentUserHeading + 360) % 360;
+        arrowEl.style.transform = `rotate(${relAngle}deg)`;
+
+        const dirLabel = getDirectionLabel(relAngle);
+        const distStr = (nextWaypointDist !== null)
+            ? (nextWaypointDist >= 1000 ? `${(nextWaypointDist / 1000).toFixed(1)}km` : `${Math.round(nextWaypointDist)}m`)
+            : "";
+
+        turnTextEl.innerText = distStr ? `${dirLabel}（約${distStr}）` : dirLabel;
+        headingBadge.innerText = modeTag;
+    }
+
+    function stopSpeaking() {
+        if ('speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+            isSpeaking = false;
+        }
+    }
+
+    function updateDigitalClockAndDate() {
+        const now = new Date();
+        const hrs = String(now.getHours()).padStart(2, '0');
+        const mins = String(now.getMinutes()).padStart(2, '0');
+        const secs = String(now.getSeconds()).padStart(2, '0');
+        const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
+
+        document.getElementById('digitalClockMain').innerText = `${hrs}:${mins}`;
+        document.getElementById('digitalClockSec').innerText = `:${secs}`;
+        document.getElementById('compactDateDisplay').innerText =
+            `${now.getMonth() + 1}月${now.getDate()}日 (${weekdays[now.getDay()]})`;
+    }
+    setInterval(updateDigitalClockAndDate, 1000);
+    updateDigitalClockAndDate();
+
+    function clearMapRoute() {
+        if (map) {
+            try {
+                if (map.getLayer('route')) map.removeLayer('route');
+                if (map.getLayer('route-outline')) map.removeLayer('route-outline');
+                if (map.getSource('route')) map.removeSource('route');
+            } catch (e) {}
+        }
+        if (destMarker) {
+            destMarker.remove();
+            destMarker = null;
+        }
+        currentDestLat = null;
+        currentDestLon = null;
+        currentRoute = [];
+        smoothBearing = null;
+        targetRouteBearing = null;
+        nextWaypointDist = null;
+        visualYawOffset = 0;
+        updateArArrowDisplay();
+    }
+
+    function resetAllUI() {
+        navEpoch++;
+        stopSpeaking();
+        clearMapRoute();
+        document.getElementById('navBanner').classList.add('hide-mode');
+        document.getElementById('navMsg').innerText = "";
+        document.getElementById('navArrow').innerText = "";
+        document.getElementById('candidateList').classList.add('hide-mode');
+        document.getElementById('candidateList').innerHTML = "";
+    }
+
+    function sendResetToServer() {
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+                image: null,
+                lat: currentLat,
+                lon: currentLon,
+                destination: "",
+                is_confirmed: false,
+                reset: true,
+                epoch: navEpoch
+            }));
+        }
+    }
+
+    function cancelAllOperations() {
+        detailsTarget = currentDestination;
+        resetAllUI();
+        isConfirmed = false;
+        currentDestination = "";
+        currentCandidates = [];
+        currentAlternatives = [];
+        lastSpokenText = "";
+        hasAnnouncedCandidates = false;
+        document.getElementById('destDisplay').innerText = "未設定";
+        sendResetToServer();
+    }
+
+    function exitNavigation() {
+        cancelAllOperations();
+        isNavActive = false;
+
+        document.getElementById('startDashboard').classList.remove('hide-mode');
+        document.getElementById('navDashboard').classList.add('hide-mode');
+        document.getElementById('manualDest').value = "";
+        document.getElementById('micStatus').innerText = "「Hey, Beki」または「なんて書いている？」とお話しください";
+    }
+
+    function setNavMode(active) {
+        if (active) {
+            isNavActive = true;
+            document.getElementById('startDashboard').classList.add('hide-mode');
+            document.getElementById('navDashboard').classList.remove('hide-mode');
+            if (map) {
+                setTimeout(() => map.resize(), 50);
+            }
+            updateArArrowDisplay();
+        } else {
+            exitNavigation();
+        }
+    }
+
+    const satelliteStyle = {
+        'version': 8,
+        'sources': {},
+        'layers': [
+            { 'id': 'background', 'type': 'background', 'paint': { 'background-color': '#000000' } }
+        ]
+    };
+
+    const map = new maplibregl.Map({
+        container: 'map', style: satelliteStyle, center: [currentLon, currentLat],
+        zoom: 19, pitch: 60, bearing: 0, attributionControl: false
+    });
+    const el = document.createElement('div'); el.className = 'user-marker';
+    const userMarker = new maplibregl.Marker(el).setLngLat([currentLon, currentLat]).addTo(map);
+    let destMarker = null;
+
+    window.addEventListener('resize', () => {
+        if (map && isNavActive) map.resize();
+    });
+
+    function calculateBearing(lat1, lon1, lat2, lon2) {
+        const phi1 = lat1 * Math.PI / 180;
+        const phi2 = lat2 * Math.PI / 180;
+        const deltaLambda = (lon2 - lon1) * Math.PI / 180;
+
+        const y = Math.sin(deltaLambda) * Math.cos(phi2);
+        const x = Math.cos(phi1) * Math.sin(phi2) -
+                  Math.sin(phi1) * Math.cos(phi2) * Math.cos(deltaLambda);
+
+        const theta = Math.atan2(y, x);
+        return (theta * 180 / Math.PI + 360) % 360;
+    }
+
+    function distMeters(lat1, lon1, lat2, lon2) {
+        const ky = 110540;
+        const kx = 111320 * Math.cos(lat1 * Math.PI / 180);
+        return Math.hypot((lon2 - lon1) * kx, (lat2 - lat1) * ky);
+    }
+
+    function angleDiff(a, b) {
+        return ((b - a + 540) % 360) - 180;
+    }
+    function lerpAngle(a, b, t) {
+        return (a + angleDiff(a, b) * t + 360) % 360;
+    }
+
+    function projectOnRoute(lat, lon, route) {
+        const ky = 110540;
+        const kx = 111320 * Math.cos(lat * Math.PI / 180);
+        const toXY = (la, lo) => [(lo - lon) * kx, (la - lat) * ky];
+
+        let best = { segIdx: 0, x: 0, y: 0, off: Infinity };
+        for (let i = 0; i < route.length - 1; i++) {
+            const [ax, ay] = toXY(route[i][0], route[i][1]);
+            const [bx, by] = toXY(route[i + 1][0], route[i + 1][1]);
+            const dx = bx - ax, dy = by - ay;
+            const len2 = dx * dx + dy * dy;
+            let t = len2 > 0 ? (-(ax * dx + ay * dy)) / len2 : 0;
+            t = Math.max(0, Math.min(1, t));
+            const px = ax + t * dx, py = ay + t * dy;
+            const d = Math.hypot(px, py);
+            if (d < best.off) {
+                best = { segIdx: i, x: px, y: py, off: d };
+            }
+        }
+        return { segIdx: best.segIdx, point: [lat + best.y / ky, lon + best.x / kx], off: best.off };
+    }
+
+    function pointAlongPath(path, meters) {
+        let remain = meters;
+        for (let i = 0; i < path.length - 1; i++) {
+            const seg = distMeters(path[i][0], path[i][1], path[i + 1][0], path[i + 1][1]);
+            if (seg > 0 && seg >= remain) {
+                const t = remain / seg;
+                return [
+                    path[i][0] + (path[i + 1][0] - path[i][0]) * t,
+                    path[i][1] + (path[i + 1][1] - path[i][1]) * t
+                ];
+            }
+            remain -= seg;
+        }
+        return path[path.length - 1];
+    }
+
+    function selectCandidate(item) {
+        ensureAudioContext();
+        resetAllUI();
+        
+        currentDestination = item.name;
+        isConfirmed = true;
+        currentCandidates = [];
+        currentAlternatives = [];
+        hasAnnouncedCandidates = false;
+        visualYawOffset = 0;
+        manualSimOffset = 0;
+
+        document.getElementById('destDisplay').innerText = currentDestination;
+        speakText(`${item.name} への案内を開始します。`);
+        
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+                image: null,
+                lat: currentLat,
+                lon: currentLon,
+                destination: currentDestination,
+                is_confirmed: true,
+                reset: false,
+                selected: { name: item.name, lat: item.lat, lon: item.lon },
+                epoch: navEpoch
+            }));
+        }
+    }
+
+    function renderCandidates(candidates) {
+        currentCandidates = candidates;
+        const listEl = document.getElementById('candidateList');
+        listEl.innerHTML = "";
+        candidates.forEach(item => {
+            const div = document.createElement('div');
+            div.className = 'candidate-item';
+            div.onclick = () => selectCandidate(item);
+            div.innerHTML = `
+                <div class="candidate-id">${item.id}</div>
+                <div class="candidate-name">${item.name}</div>
+                <div class="candidate-dist">約${item.distance_str}</div>
+            `;
+            listEl.appendChild(div);
+        });
+        listEl.classList.remove('hide-mode');
+
+        if (map) {
+            setTimeout(() => map.resize(), 50);
+        }
+
+        if (!hasAnnouncedCandidates && candidates.length > 0) {
+            hasAnnouncedCandidates = true;
+            let readText = `候補が${candidates.length}件あります。`;
+            candidates.forEach(c => {
+                readText += `${c.id}番、${c.name}、およそ${c.distance_str}。`;
+            });
+            readText += "番号を教えてください。";
+            speakText(readText);
+        }
+    }
+
+    function updateMap(lat, lon, destLat, destLon, routeCoords) {
+        if (!isNavActive) return;
+        if (!lat || !lon) return;
+
+        currentLat = lat; currentLon = lon;
+
+        if (Array.isArray(routeCoords)) {
+            if (routeCoords.length > 0) {
+                currentRoute = routeCoords;
+            } else {
+                clearMapRoute();
+            }
+        }
+
+        if (destLat && destLon) {
+            currentDestLat = destLat; currentDestLon = destLon;
+            if (!destMarker) {
+                destMarker = new maplibregl.Marker({ color: '#ff2a6d' }).setLngLat([currentDestLon, currentDestLat]).addTo(map);
+            } else {
+                destMarker.setLngLat([currentDestLon, currentDestLat]);
+            }
+        } else {
+            clearMapRoute();
+        }
+
+        let viewLat = lat, viewLon = lon;
+        let targetBearing = lastBearing;
+
+        if (currentRoute.length > 1 && currentDestLat && currentDestLon) {
+            const proj = projectOnRoute(lat, lon, currentRoute);
+            let path = [proj.point].concat(currentRoute.slice(proj.segIdx + 1));
+
+            if (proj.off <= SNAP_M) {
+                viewLat = proj.point[0];
+                viewLon = proj.point[1];
+            } else {
+                path = [[lat, lon]].concat(path);
+            }
+
+            const ahead = pointAlongPath(path, LOOKAHEAD_M);
+            if (distMeters(viewLat, viewLon, ahead[0], ahead[1]) >= 1) {
+                targetBearing = calculateBearing(viewLat, viewLon, ahead[0], ahead[1]);
+            }
+
+            targetRouteBearing = targetBearing;
+            nextWaypointDist = distMeters(viewLat, viewLon, currentDestLat, currentDestLon);
+            updateArArrowDisplay();
+
+            if (path.length > 1) {
+                try {
+                    const geojsonCoords = path.map(coord => [coord[1], coord[0]]);
+                    const routeSource = map.getSource('route');
+                    const geojsonData = { 'type': 'Feature', 'geometry': { 'type': 'LineString', 'coordinates': geojsonCoords } };
+
+                    if (routeSource) {
+                        routeSource.setData(geojsonData);
+                    } else {
+                        map.addSource('route', { 'type': 'geojson', 'data': geojsonData });
+                        map.addLayer({ 'id': 'route-outline', 'type': 'line', 'source': 'route', 'paint': { 'line-color': '#ffffff', 'line-width': 12, 'line-opacity': 0.8 } });
+                        map.addLayer({ 'id': 'route', 'type': 'line', 'source': 'route', 'paint': { 'line-color': '#ff0040', 'line-width': 8, 'line-opacity': 0.95 } });
+                    }
+                } catch (e) {
+                    console.warn("route draw error:", e);
+                }
+            }
+        } else if (currentDestLat && currentDestLon) {
+            targetBearing = calculateBearing(lat, lon, currentDestLat, currentDestLon);
+            targetRouteBearing = targetBearing;
+            nextWaypointDist = distMeters(lat, lon, currentDestLat, currentDestLon);
+            updateArArrowDisplay();
+        }
+
+        if (smoothBearing === null) {
+            smoothBearing = targetBearing;
+        } else {
+            smoothBearing = lerpAngle(smoothBearing, targetBearing, 0.4);
+        }
+        lastBearing = smoothBearing;
+
+        userMarker.setLngLat([viewLon, viewLat]);
+
+        const mapHeight = document.getElementById('map').clientHeight || 200;
+        const topPad = Math.min(90, Math.round(mapHeight * 0.38));
+
+        map.easeTo({
+            center: [viewLon, viewLat],
+            zoom: 19,
+            pitch: 60,
+            bearing: smoothBearing,
+            padding: { top: topPad, bottom: 0, left: 0, right: 0 },
+            duration: 300,
+            essential: true
+        });
+    }
+
+    function setManualDestination() {
+        ensureAudioContext();
+        resetAllUI();
+        const inputVal = document.getElementById('manualDest').value.trim();
+        if (inputVal) {
+            currentDestination = inputVal;
+            isConfirmed = false;
+            currentCandidates = [];
+            currentAlternatives = [];
+            hasAnnouncedCandidates = false;
+            document.getElementById('destDisplay').innerText = currentDestination;
+            setNavMode(true);
+            speakText(`${inputVal} を検索しています。少々お待ちください。`);
+
+            if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({
+                    image: null,
+                    lat: currentLat,
+                    lon: currentLon,
+                    destination: currentDestination,
+                    is_confirmed: false,
+                    reset: false,
+                    epoch: navEpoch
+                }));
+            }
+        }
+    }
+
+    if ("geolocation" in navigator) {
+        navigator.geolocation.watchPosition((pos) => {
+            const newLat = pos.coords.latitude;
+            const newLon = pos.coords.longitude;
+
+            if (prevGpsLat !== null && prevGpsLon !== null) {
+                const movedDist = distMeters(prevGpsLat, prevGpsLon, newLat, newLon);
+                if (movedDist >= 2.0) {
+                    const walkedBearing = calculateBearing(prevGpsLat, prevGpsLon, newLat, newLon);
+                    if (gpsCourseHeading === null) {
+                        gpsCourseHeading = walkedBearing;
+                    } else {
+                        gpsCourseHeading = lerpAngle(gpsCourseHeading, walkedBearing, 0.65);
+                    }
+                    document.querySelectorAll('.dir-chip').forEach(b => b.classList.remove('selected'));
+                    visualYawOffset *= 0.4;
+                    prevGpsLat = newLat;
+                    prevGpsLon = newLon;
+                }
+            } else {
+                prevGpsLat = newLat;
+                prevGpsLon = newLon;
+            }
+
+            currentLat = newLat;
+            currentLon = newLon;
+            updateMap(currentLat, currentLon, currentDestLat, currentDestLon, null);
+        }, (err) => console.warn(err), { enableHighAccuracy: true });
+    }
+
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    /* 2Dグリッド・ブロックマッチング＋サブピクセル補間（首振り追跡 ＋ 画面占有急接近検知） */
+    const flowCanvas = document.getElementById('flowCanvas');
+    const flowCtx = flowCanvas.getContext('2d', { willReadFrequently: true });
+    const FLOW_W = 80;
+    const FLOW_H = 45;
+    const CAMERA_HFOV_DEG = 64;
+    flowCanvas.width = FLOW_W;
+    flowCanvas.height = FLOW_H;
+    let prevGrayFrame = null;
+
+    function computeVisualMetrics2D(currGray, prevGray) {
+        const cols = 5;
+        const rows = 3;
+        const patchW = 10;
+        const patchH = 7;
+        const maxShift = 10;
+        const shifts = [];
+
+        for (let r = 0; r < rows; r++) {
+            const startY = 10 + r * 9;
+            for (let c = 0; c < cols; c++) {
+                const startX = 12 + c * 11;
+
+                let contrast = 0;
+                for (let y = startY; y < startY + patchH; y++) {
+                    for (let x = startX; x < startX + patchW - 1; x++) {
+                        contrast += Math.abs(currGray[y * FLOW_W + x] - currGray[y * FLOW_W + x + 1]);
+                    }
+                }
+                if (contrast < 90) continue;
+
+                let bestShift = 0;
+                const sads = new Float32Array(maxShift * 2 + 1);
+                let minSad = Infinity;
+                let bestIdx = maxShift;
+
+                for (let s = -maxShift; s <= maxShift; s++) {
+                    let sad = 0;
+                    for (let y = startY; y < startY + patchH; y++) {
+                        const rowOff = y * FLOW_W;
+                        for (let x = startX; x < startX + patchW; x++) {
+                            sad += Math.abs(currGray[rowOff + x] - prevGray[rowOff + x + s]);
+                        }
+                    }
+                    const idx = s + maxShift;
+                    sads[idx] = sad;
+                    if (sad < minSad) {
+                        minSad = sad;
+                        bestShift = s;
+                        bestIdx = idx;
+                    }
+                }
+
+                let subShift = bestShift;
+                if (bestIdx > 0 && bestIdx < sads.length - 1) {
+                    const left = sads[bestIdx - 1];
+                    const center = sads[bestIdx];
+                    const right = sads[bestIdx + 1];
+                    const denom = 2 * (left - 2 * center + right);
+                    if (Math.abs(denom) > 0.001) {
+                        const delta = (left - right) / denom;
+                        if (Math.abs(delta) <= 1.0) {
+                            subShift += delta;
+                        }
+                    }
+                }
+                shifts.push(subShift);
+            }
+        }
+
+        let yawDelta = 0;
+        if (shifts.length >= 3) {
+            shifts.sort((a, b) => a - b);
+            const medianShift = shifts[Math.floor(shifts.length / 2)];
+            if (Math.abs(medianShift) >= 0.22) {
+                yawDelta = medianShift * (CAMERA_HFOV_DEG / FLOW_W);
+            }
+        }
+
+        let loomingScore = 0;
+        if (Math.abs(yawDelta) < 0.8) {
+            const cx0 = 22, cx1 = 58, cy0 = 10, cy1 = 35;
+            let diffSum = 0;
+            let count = 0;
+            for (let y = cy0; y < cy1; y++) {
+                for (let x = cx0; x < cx1; x++) {
+                    const idx = y * FLOW_W + x;
+                    diffSum += Math.abs(currGray[idx] - prevGray[idx]);
+                    count++;
+                }
+            }
+            const meanDiff = diffSum / count;
+            if (meanDiff > 12.0) {
+                loomingScore = Math.min(1.0, (meanDiff - 12.0) / 26.0);
+            }
+        }
+
+        return { yawDelta, loomingScore };
+    }
+
+    function flashTrackIndicator() {
+        const dot = document.getElementById('camTrackDot');
+        if (!dot) return;
+        dot.classList.add('active');
+        if (trackDotTimer) clearTimeout(trackDotTimer);
+        trackDotTimer = setTimeout(() => dot.classList.remove('active'), 220);
+    }
+
+    setInterval(() => {
+        if (video.readyState !== video.HAVE_ENOUGH_DATA) return;
+        flowCtx.drawImage(video, 0, 0, FLOW_W, FLOW_H);
+        const frameData = flowCtx.getImageData(0, 0, FLOW_W, FLOW_H).data;
+        const currGray = new Float32Array(FLOW_W * FLOW_H);
+
+        for (let i = 0, p = 0; i < frameData.length; i += 4, p++) {
+            currGray[p] = frameData[i] * 0.299 + frameData[i + 1] * 0.587 + frameData[i + 2] * 0.114;
+        }
+
+        if (prevGrayFrame !== null) {
+            const { yawDelta, loomingScore } = computeVisualMetrics2D(currGray, prevGrayFrame);
+
+            if (loomingScore > visualLoomingLevel) {
+                visualLoomingLevel = loomingScore;
+            } else {
+                visualLoomingLevel = Math.max(0, visualLoomingLevel - 0.05);
+            }
+
+            if (isNavActive && deviceHeading === null) {
+                if (Math.abs(yawDelta) > 0.18 && Math.abs(yawDelta) < 18) {
+                    visualYawOffset = (visualYawOffset + yawDelta + 360) % 360;
+                    flashTrackIndicator();
+                    updateArArrowDisplay();
+                }
+            }
+        }
+        prevGrayFrame = currGray;
+    }, 66);
+
+    navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+    })
+        .then((stream) => {
+            video.srcObject = stream;
+            initLocalObjectDetector();
+        })
+        .catch((err) => console.warn(err));
+
+    function setTranslationLoadingState(loading) {
+        isTranslatingPhoto = loading;
+        if (loading) {
+            ['startTransMsg', 'navTransMsg'].forEach(id => {
+                document.getElementById(id).innerText = "翻訳しています...";
+            });
+            ['startTransTags', 'navTransTags'].forEach(id => {
+                document.getElementById(id).innerHTML = "";
+            });
+        }
+    }
+
+    function captureAndTranslate() {
+        if (isTranslatingPhoto) return;
+        if (ws.readyState !== WebSocket.OPEN) {
+            speakText("サーバーに接続されていません。");
+            return;
+        }
+        if (video.readyState !== video.HAVE_ENOUGH_DATA) {
+            speakText("カメラの準備ができていません。");
+            return;
+        }
+
+        const vw = video.videoWidth || 1280;
+        const vh = video.videoHeight || 720;
+        const scale = vw > 1280 ? (1280 / vw) : 1.0;
+        canvas.width = Math.round(vw * scale);
+        canvas.height = Math.round(vh * scale);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const hiResImage = canvas.toDataURL('image/jpeg', 0.85);
+
+        setTranslationLoadingState(true);
+
+        ws.send(JSON.stringify({
+            translate_photo: true,
+            image: hiResImage,
+            epoch: navEpoch
+        }));
+    }
+
+    /* 物体検知はスマホ側で行うため、サーバーへはGPSと目的地のみ送信（通信量・メモリ負荷ゼロ） */
+    setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+                image: null,
+                lat: currentLat,
+                lon: currentLon,
+                destination: isNavActive ? currentDestination : "",
+                is_confirmed: isConfirmed,
+                reset: !isNavActive,
+                alternatives: isNavActive ? currentAlternatives : [],
+                epoch: navEpoch
+            }));
+        }
+    }, 1000);
+
+    const WAKE_PATTERNS_SOURCE = [
+        "heybeki", "hey beki", "ヘイベキ", "ヘイ ベキ", "ヘイビー", "ヘビキ",
+        "へいべき", "へい べき",
+        "ひびき", "ヒビキ", "へいびき", "平引き", "ひらびき", "ベキ", "ヘイ", "べき",
+        "兵引き", "ヘイベッキ", "ヘイベキちゃん", "hey vickie", "hey viki", "viki", "beki"
+    ];
+
+    function normalizeWithMap(raw) {
+        let norm = "";
+        const map = [];
+        for (let i = 0; i < raw.length; i++) {
+            let ch = raw[i].replace(/[Ａ-Ｚａ-ｚ０-９]/, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0));
+            if (/[,，、。.\s]/.test(ch)) continue;
+            ch = ch.toLowerCase();
+            for (const c of ch) {
+                norm += c;
+                map.push(i);
+            }
+        }
+        return { norm, map };
+    }
+
+    const WAKE_PATTERNS = Array.from(new Set(WAKE_PATTERNS_SOURCE.map(p => normalizeWithMap(p).norm)));
+
+    function findWakeWord(rawText) {
+        const { norm, map } = normalizeWithMap(rawText);
+        let best = null;
+        for (const p of WAKE_PATTERNS) {
+            const idx = norm.indexOf(p);
+            if (idx === -1) continue;
+            if (!best || idx < best.idx || (idx === best.idx && p.length > best.len)) {
+                best = { idx: idx, len: p.length };
+            }
+        }
+        if (!best) return { found: false, cleaned: "", normalized: norm };
+        const endRaw = map[best.idx + best.len - 1] + 1;
+        const cleaned = rawText.substring(endRaw).replace(/^[,，、。.\s]+/, '').trim();
+        return { found: true, cleaned: cleaned, normalized: norm };
+    }
+
+    function extractKeyword(cleanedText) {
+        let pureKeyword = cleanedText
+            .replace(/(?:に案内して|へ案内して|案内して|に行きたい|へ行きたい|行きたい|にナビして|へナビして|ナビして|探して|教えて|案内|まで|につれていって|へつれていって|つれていって|に連れて行って|へ連れて行って|連れて行って)+$/g, '')
+            .replace(/^(?:に|へ|まで|を|が|の)+/g, '')
+            .trim();
+        return pureKeyword || cleanedText;
+    }
+
+    function collectAlternatives(result, primaryRaw, primaryCleaned, primaryKeyword) {
+        const alts = [];
+        if (!result) return alts;
+        const prefixLen = Math.max(0, primaryRaw.length - primaryCleaned.length);
+        for (let j = 1; j < result.length; j++) {
+            const txt = (result[j].transcript || "").trim();
+            if (!txt) continue;
+            const w = findWakeWord(txt);
+            let cand = "";
+            if (w.found && w.cleaned) {
+                cand = w.cleaned;
+            } else {
+                cand = txt.substring(prefixLen).replace(/^[,，、。.\s]+/, '').trim();
+            }
+            if (!cand) continue;
+            const k = extractKeyword(cand);
+            if (k && k !== primaryKeyword && !alts.includes(k)) alts.push(k);
+            if (alts.length >= 5) break;
+        }
+        return alts;
+    }
+
+    const NUMBER_WORDS = {
+        1: ["1", "一", "いち"],
+        2: ["2", "二", "に"],
+        3: ["3", "三", "さん"],
+        4: ["4", "四", "よん", "し"]
+    };
+    function parseCandidateNumber(normalizedText) {
+        const tail = "(?:です|で|にして|にする|をお願いします|お願いします|おねがいします|をお願い|お願い|おねがい)?";
+        for (const key of Object.keys(NUMBER_WORDS)) {
+            for (const w of NUMBER_WORDS[key]) {
+                const banRequired = w.length === 1 && /^[ぁ-ん]$/.test(w);
+                const re = new RegExp(`^${w}${banRequired ? "(?:番|ばん)" : "(?:番|ばん)?"}${tail}$`);
+                if (re.test(normalizedText)) return Number(key);
+            }
+        }
+        return 0;
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRecognition) {
+        recognition = new SpeechRecognition();
+        recognition.lang = 'ja-JP';
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 5;
+
+        recognition.onresult = (event) => {
+            let rawText = "";
+            let isFinal = false;
+            let lastResult = null;
+
+            for (let i = event.resultIndex; i < event.results.length; ++i) {
+                rawText += event.results[i][0].transcript;
+                if (event.results[i].isFinal) isFinal = true;
+                lastResult = event.results[i];
+            }
+
+            rawText = rawText.trim();
+            if (!rawText) return;
+
+            if (lastSpokenText && rawText.includes(lastSpokenText)) {
+                rawText = rawText.replace(lastSpokenText, "").trim();
+            }
+
+            const micStatusEl = document.getElementById('micStatus');
+            micStatusEl.innerText = `🎤 認識中: 「${rawText}」`;
+            
+            if (statusResetTimer) clearTimeout(statusResetTimer);
+            statusResetTimer = setTimeout(() => {
+                micStatusEl.innerText = "「Hey, Beki」または「なんて書いている？」とお話しください";
+            }, 4000);
+
+            const readTriggers = [
+                "なんて書いている", "何て書いている", "何が書いている", "なんてかいている", "何かいている",
+                "なんて書いてる", "何て書いてる", "何が書いてる", "なんてかいてる",
+                "なんて書いてある", "何て書いてある", "何が書いてある", "なんてかいてある",
+                "なんて描いている", "何て描いている", "なんて描いてる",
+                "読んで", "読み上げて", "翻訳して", "写真撮って"
+            ];
+            if (readTriggers.some(trigger => rawText.includes(trigger))) {
+                const now = Date.now();
+                if (!isTranslatingPhoto && (now - lastPhotoTriggerTime > 4000)) {
+                    lastPhotoTriggerTime = now;
+                    captureAndTranslate();
+                }
+                return;
+            }
+
+            const wake = findWakeWord(rawText);
+            const matchFound = wake.found;
+            const cleanedText = wake.cleaned;
+            const normalizedText = wake.normalized;
+
+            if (matchFound && !wakeResetDone) {
+                wakeResetDone = true;
+                cancelAllOperations();
+            }
+
+            if (!isFinal) return;
+            wakeResetDone = false;
+
+            if (!matchFound) {
+                if (currentCandidates.length > 0 && !isConfirmed) {
+                    const targetId = parseCandidateNumber(normalizedText);
+                    if (targetId) {
+                        const found = currentCandidates.find(c => c.id === targetId);
+                        if (found) {
+                            stopSpeaking();
+                            selectCandidate(found);
+                        }
+                    }
+                }
+                return;
+            }
+
+            const lowerText = normalizedText;
+
+            if (lowerText.includes("警報オフ") || lowerText.includes("警報音オフ") || lowerText.includes("ミュート")) {
+                if (alarmEnabled) toggleProximityAlarm();
+                speakText("接近警報音をオフにしました。");
+                return;
+            }
+            if (lowerText.includes("警報オン") || lowerText.includes("警報音オン")) {
+                if (!alarmEnabled) toggleProximityAlarm();
+                speakText("接近警報音をオンにしました。");
+                return;
+            }
+
+            if (lowerText.includes("正面補正") || lowerText.includes("正面リセット") || lowerText.includes("キャリブレーション")) {
+                recalibrateHeading();
+                speakText("正面方向をリセットしました。");
+                return;
+            }
+
+            if (lowerText.includes("ミラー反転") || lowerText.includes("左右反転") || lowerText.includes("上下反転") || lowerText.includes("投影切り替え")) {
+                cycleMirrorMode();
+                speakText(`${MIRROR_MODES[mirrorIdx].label}に切り替えました。`);
+                return;
+            }
+
+            if (lowerText.includes("終了") || lowerText.includes("案内終了") || lowerText.includes("ナビ終了") || lowerText.includes("ストップ") || lowerText.includes("やめて") || lowerText.includes("おわり")) {
+                exitNavigation();
+                speakText("ナビゲーションを終了しました。");
+                return;
+            }
+
+            if (lowerText.includes("詳しく教えて") || lowerText.includes("位置について") || lowerText.includes("ここについて")) {
+                speakText("詳細情報を調べています。少々お待ちください。");
+                if (ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({
+                        ask_details: true,
+                        destination: detailsTarget,
+                        lat: currentLat,
+                        lon: currentLon,
+                        epoch: navEpoch
+                    }));
+                }
+                return;
+            }
+
+            if (cleanedText) {
+                const pureKeyword = extractKeyword(cleanedText);
+                const alts = collectAlternatives(lastResult, rawText, cleanedText, pureKeyword);
+
+                resetAllUI();
+                
+                currentDestination = pureKeyword;
+                isConfirmed = false;
+                currentCandidates = [];
+                currentAlternatives = alts;
+                hasAnnouncedCandidates = false;
+                
+                document.getElementById('destDisplay').innerText = pureKeyword;
+                setNavMode(true);
+                
+                speakText("検索しています。少々お待ちください。");
+
+                if (ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({
+                        image: null,
+                        lat: currentLat,
+                        lon: currentLon,
+                        destination: currentDestination,
+                        is_confirmed: false,
+                        reset: false,
+                        alternatives: currentAlternatives,
+                        epoch: navEpoch
+                    }));
+                }
+            } else {
+                exitNavigation();
+            }
+        };
+
+        recognition.onerror = (e) => { console.warn("Speech Error:", e.error); };
+        recognition.onend = () => { setTimeout(() => { try { recognition.start(); } catch(err) {} }, 150); };
+        try { recognition.start(); } catch(e) {}
+    }
+
+    function updateTranslationCards(translated, original) {
+        ['startTransMsg', 'navTransMsg'].forEach(id => {
+            document.getElementById(id).innerText = translated || "---";
+        });
+        ['startTransTags', 'navTransTags'].forEach(id => {
+            const container = document.getElementById(id);
+            container.innerHTML = "";
+            if (original) {
+                const tag = document.createElement('span');
+                tag.className = 'hud-tag';
+                tag.innerText = `原文: ${original}`;
+                container.appendChild(tag);
+            }
+        });
+    }
+
+    ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+
+        if (data.epoch !== undefined && data.epoch !== navEpoch) {
+            return;
+        }
+
+        if (data.type === "translation_result") {
+            setTranslationLoadingState(false);
+            latestTranslatedText = data.translated_text || "";
+            latestOriginalText = data.original_text || "";
+
+            if (latestTranslatedText) {
+                updateTranslationCards(latestTranslatedText, latestOriginalText);
+                speakText(`「${latestTranslatedText}」と書いてあります。`);
+            } else {
+                updateTranslationCards("文字が見つかりませんでした", "");
+                speakText("文字が見つかりませんでした。");
+            }
+            return;
+        }
+
+        if (data.type === "detail_info") {
+            if (data.nav_msg) document.getElementById('navMsg').innerText = data.nav_msg;
+            if (data.speech_msg) speakText(data.speech_msg);
+            return;
+        }
+
+        if (isNavActive) {
+            const destElement = document.getElementById('destDisplay');
+            if (data.parsed_keyword) {
+                destElement.innerText = data.parsed_keyword;
+                currentDestination = data.parsed_keyword;
+            }
+
+            if (!isConfirmed && data.candidates && data.candidates.length > 0) {
+                renderCandidates(data.candidates);
+            } else {
+                document.getElementById('candidateList').classList.add('hide-mode');
+            }
+
+            if (!isConfirmed || !data.route_coords || data.route_coords.length === 0) {
+                document.getElementById('navBanner').classList.add('hide-mode');
+                document.getElementById('navMsg').innerText = "";
+                document.getElementById('navArrow').innerText = "";
+                clearMapRoute();
+            } else {
+                document.getElementById('navBanner').classList.remove('hide-mode');
+                if (data.nav_msg) document.getElementById('navMsg').innerText = data.nav_msg;
+                document.getElementById('navArrow').innerText = "⬆";
+                updateMap(currentLat, currentLon, data.dest_lat, data.dest_lon, data.route_coords);
+            }
+
+            if (data.speech_msg && data.speech_msg !== data.detector_msg && data.speech_msg !== lastSpokenText) {
+                speakText(data.speech_msg);
+                lastSpokenText = data.speech_msg;
+            }
+        }
+    };
+
+    function speakText(text) {
+        if (!('speechSynthesis' in window)) return;
+        window.speechSynthesis.cancel();
+
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = 'ja-JP';
+        utterance.rate = 1.15;
+
+        utterance.onstart = () => { isSpeaking = true; };
+        utterance.onend = () => { isSpeaking = false; };
+        utterance.onerror = () => { isSpeaking = false; };
+
+        window.speechSynthesis.speak(utterance);
+    }
+</script>
+</body>
+</html>
