@@ -29,19 +29,57 @@ def format_distance(distance_m: float) -> str:
         return f"{distance_m / 1000.0:.1f}km"
 
 
-# 歩行者プロファイルに対応しているルーティングサーバーを優先する
-# (router.project-osrm.org のデモサーバーは foot を指定しても車用ルートを返すため)
 ROUTING_ENDPOINTS = [
     "https://routing.openstreetmap.de/routed-foot/route/v1/foot",
     "https://router.project-osrm.org/route/v1/foot",
 ]
 
 
-def fetch_osrm_route(start_lat: float, start_lon: float, end_lat: float, end_lon: float):
-    """歩行者ルート描画座標生成(失敗時は直線)"""
+def _parse_next_maneuver(steps: list, total_dist_m: float, dest_name: str) -> tuple[str, str]:
+    """OSRMのstepsから次の曲がり角の案内文とアイコン種別を生成する"""
+    if total_dist_m <= 15.0:
+        return f"目的地「{dest_name}」の付近に到着しました。", "arrive"
+
+    if not steps or len(steps) < 2:
+        return f"目的地「{dest_name}」まで約{format_distance(total_dist_m)}です。道路に沿って進んでください。", "straight"
+
+    current_step = steps[0]
+    next_step = steps[1]
+    dist_to_turn = float(current_step.get("distance", 0.0))
+
+    maneuver = next_step.get("maneuver", {})
+    m_type = maneuver.get("type", "")
+    modifier = maneuver.get("modifier", "")
+
+    if m_type == "arrive":
+        return f"あと約{format_distance(dist_to_turn)}で目的地「{dest_name}」に到着します。", "arrive"
+
+    dir_map = {
+        "left": ("左折", "left"),
+        "slight left": ("斜め左方向", "slight_left"),
+        "sharp left": ("大きく左折", "left"),
+        "right": ("右折", "right"),
+        "slight right": ("斜め右方向", "slight_right"),
+        "sharp right": ("大きく右折", "right"),
+        "uturn": ("Uターン", "uturn"),
+        "straight": ("直進", "straight"),
+    }
+
+    action_label, icon_key = dir_map.get(modifier, ("直進", "straight"))
+
+    if dist_to_turn <= 10.0:
+        turn_phrase = f"まもなく{action_label}です。"
+    else:
+        turn_phrase = f"約{format_distance(dist_to_turn)}先を{action_label}です。"
+
+    return f"{turn_phrase}（目的地まで残り約{format_distance(total_dist_m)}）", icon_key
+
+
+def fetch_osrm_route(start_lat: float, start_lon: float, end_lat: float, end_lon: float, dest_name: str = "目的地"):
+    """歩行者ルート描画座標と次の曲がり角案内を生成(失敗時は直線)"""
     for base in ROUTING_ENDPOINTS:
         try:
-            url = f"{base}/{start_lon},{start_lat};{end_lon},{end_lat}?overview=full&geometries=geojson"
+            url = f"{base}/{start_lon},{start_lat};{end_lon},{end_lat}?overview=full&geometries=geojson&steps=true"
             res = requests.get(url, timeout=3.0)
             if res.status_code == 200:
                 data = res.json()
@@ -54,12 +92,16 @@ def fetch_osrm_route(start_lat: float, start_lon: float, end_lat: float, end_lon
                             "distance",
                             calculate_haversine_distance(start_lat, start_lon, end_lat, end_lon)
                         )
-                        return route_lat_lon, dist_m
+                        legs = routes[0].get("legs", [])
+                        steps = legs[0].get("steps", []) if legs else []
+                        nav_text, action_icon = _parse_next_maneuver(steps, dist_m, dest_name)
+                        return route_lat_lon, dist_m, nav_text, action_icon
         except Exception as e:
             logger.error(f"Route Error ({base}): {e}")
 
     dist_m = calculate_haversine_distance(start_lat, start_lon, end_lat, end_lon)
-    return [[start_lat, start_lon], [end_lat, end_lon]], dist_m
+    fallback_msg = f"目的地「{dest_name}」まで約{format_distance(dist_m)}です。道路に沿って進んでください。"
+    return [[start_lat, start_lon], [end_lat, end_lon]], dist_m, fallback_msg, "straight"
 
 
 def _pick_target(candidates_list: list, destination_name: str) -> dict:
@@ -121,7 +163,6 @@ def get_navigation_instruction(destination_name: str, current_lat: float, curren
         if not candidates_list:
             return _fail(search_keyword, f"「{search_keyword}」の場所が見つかりませんでした。")
 
-        # 抽象・周辺検索かつ未確定時のみ複数カード(1〜4番)表示
         if is_abstract and not is_confirmed and len(candidates_list) > 1:
             candidates = []
             for idx, c in enumerate(candidates_list[:4]):
@@ -145,19 +186,20 @@ def get_navigation_instruction(destination_name: str, current_lat: float, curren
                 "action_icon": "straight"
             }
 
-        # 確定時、または特定スポット指定時は、選ばれた候補(なければ先頭)へナビ開始
         target = _pick_target(candidates_list, search_keyword)
-        route_coords, real_dist = fetch_osrm_route(current_lat, current_lon, target['lat'], target['lon'])
+        route_coords, real_dist, nav_text, action_icon = fetch_osrm_route(
+            current_lat, current_lon, target['lat'], target['lon'], target['name']
+        )
         return {
             "success": True,
             "is_selection": False,
-            "nav_msg": f"目的地「{target['name']}」まで約{format_distance(real_dist)}です。道路に沿って進んでください。",
+            "nav_msg": nav_text,
             "dest_name": target['name'],
             "candidates": [],
             "dest_lat": target['lat'],
             "dest_lon": target['lon'],
             "route_coords": route_coords,
-            "action_icon": "straight"
+            "action_icon": action_icon
         }
 
     except Exception as e:
