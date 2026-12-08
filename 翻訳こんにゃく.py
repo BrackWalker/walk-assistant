@@ -24,14 +24,14 @@ HAS_ALPHABET_RE = re.compile(r"[A-Za-z]")
 
 
 def detect_fastest_gemini_model() -> str:
-    """APIキーで実際に使える高精度かつ高速なflash系モデルを特定する"""
-    default_model = "gemini-2.5-flash"
+    """APIキーで実際に使える最速のflash-lite系モデルを特定する"""
+    default_model = "gemini-2.5-flash-lite"
     if not GEMINI_API_KEY:
         return default_model
 
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
-        res = _session.get(url, timeout=3)
+        res = _session.get(url, timeout=4)
         if res.status_code == 200:
             models = res.json().get("models", [])
             valid_names = []
@@ -43,11 +43,11 @@ def detect_fastest_gemini_model() -> str:
                         valid_names.append(name)
 
             if valid_names:
-                # 文字認識精度を優先し、標準のflashモデルを優先選択（無ければlite）
-                normals = sorted([n for n in valid_names if "lite" not in n.lower()], reverse=True)
+                # タイムアウトを防ぐため最速のflash-liteを最優先で選択
                 lites = sorted([n for n in valid_names if "lite" in n.lower()], reverse=True)
-                chosen = (normals + lites)[0]
-                print(f"[Gemini初期化] モデルを選択: {chosen}", flush=True)
+                normals = sorted([n for n in valid_names if "lite" not in n.lower()], reverse=True)
+                chosen = (lites + normals)[0]
+                print(f"[Gemini初期化] 最速モデルを選択: {chosen}", flush=True)
                 return chosen
     except Exception as e:
         print(f"[Gemini初期化] モデル一覧取得スキップ: {e}", flush=True)
@@ -58,7 +58,7 @@ def detect_fastest_gemini_model() -> str:
 FASTEST_MODEL = detect_fastest_gemini_model()
 
 
-def resize_image(frame, max_side=1280):
+def resize_image(frame, max_side=960):
     h, w = frame.shape[:2]
     if max(h, w) <= max_side:
         return frame
@@ -103,20 +103,20 @@ def translate_image_text(frame, target_lang="ja"):
 
     t0 = time.time()
     try:
-        # スマホ縦持ちでも細かい文字が潰れないよう1280px・JPEG品質85を維持
-        resized_frame = resize_image(frame, max_side=1280)
-        ok, buffer = cv2.imencode(".jpg", resized_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+        # 精度と通信速度のバランスが良い960px・JPEG品質80に設定
+        resized_frame = resize_image(frame, max_side=960)
+        ok, buffer = cv2.imencode(".jpg", resized_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
         if not ok:
             raise RuntimeError("JPEG変換失敗")
 
         img_b64 = base64.b64encode(buffer).decode("utf-8")
         prompt = (
-            "画像内にはっきりと写っている主要な文字を正確に読み取り、自然な日本語に翻訳してください。\n"
-            "不鮮明な文字や存在しない文字を推測で補完しないでください。\n"
+            "画像内にはっきりと写っている主要な文字を読み取り、日本語に翻訳してください。\n"
+            "不鮮明な文字を推測で作らないでください。\n"
             "以下の2行のみ出力してください。\n"
             "原文: 元のテキスト\n"
             "翻訳: 日本語訳\n"
-            "※はっきり読める文字がなければ「なし」とのみ出力。"
+            "※文字がなければ「なし」とのみ出力。"
         )
 
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{FASTEST_MODEL}:generateContent?key={GEMINI_API_KEY}"
@@ -133,7 +133,8 @@ def translate_image_text(frame, target_lang="ja"):
             }
         }
 
-        res = _session.post(url, json=payload, timeout=(3.0, 8.0))
+        # 通信遅延でも途中で切れないよう受信タイムアウトを15秒に設定
+        res = _session.post(url, json=payload, timeout=(5.0, 15.0))
         if res.status_code != 200:
             raise RuntimeError(f"HTTP {res.status_code}: {res.text[:120]}")
 
