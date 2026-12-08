@@ -233,18 +233,31 @@
             border-radius: 12px;
             position: relative;
             display: flex; flex-direction: column;
-            align-items: center; justify-content: center;
+            align-items: center; justify-content: space-between;
+            padding: 8px;
             overflow: hidden;
             perspective: 440px;
         }
+
+        /* 上部ヘッダー（重なり防止のためフレックス配置） */
+        .ar-box-header {
+            width: 100%;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 2px 6px;
+            z-index: 5;
+            flex-shrink: 0;
+        }
         .ar-hud-label {
-            position: absolute; top: 8px; left: 10px;
             font-size: 0.7rem; color: var(--hud-cyan);
-            letter-spacing: 1px; font-weight: bold;
-            display: flex; align-items: center; gap: 5px;
+            letter-spacing: 0.8px; font-weight: bold;
+            display: flex; align-items: center; gap: 4px;
+            white-space: nowrap;
         }
         .track-dot {
-            width: 8px; height: 8px; border-radius: 50%;
+            width: 7px; height: 7px; border-radius: 50%;
             background: #555; display: inline-block;
             transition: background 0.15s, box-shadow 0.15s;
         }
@@ -253,15 +266,34 @@
             box-shadow: 0 0 8px var(--hud-green);
         }
         .ar-heading-badge {
-            position: absolute; top: 8px; right: 10px;
-            font-size: 0.7rem; color: #88a0b0;
+            font-size: 0.68rem; color: #88a0b0;
             font-family: 'Courier New', Courier, monospace;
+            white-space: nowrap;
+        }
+
+        /* 下部フッター（方向テキストとN/E/S/Wボタンを縦積みにして重なり防止） */
+        .ar-box-footer {
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 5px;
+            z-index: 5;
+            flex-shrink: 0;
+        }
+        .ar-turn-info {
+            font-size: 0.96rem; font-weight: bold;
+            color: var(--hud-green);
+            text-shadow: 0 0 10px rgba(8, 247, 143, 0.7);
+            letter-spacing: 0.5px;
+            text-align: center;
+            line-height: 1.2;
+            word-break: keep-all;
         }
 
         /* 室内テスト用 基準方角（N/E/S/W）クイック切替バー */
         .indoor-dir-bar {
-            position: absolute; left: 8px; bottom: 8px;
-            display: flex; gap: 3px; z-index: 5;
+            display: flex; gap: 4px; justify-content: center;
         }
         .dir-chip {
             background: rgba(0, 243, 255, 0.1);
@@ -269,7 +301,7 @@
             color: #88a0b0;
             font-size: 0.65rem;
             font-weight: bold;
-            padding: 2px 5px;
+            padding: 2px 6px;
             border-radius: 4px;
             cursor: pointer;
         }
@@ -283,12 +315,12 @@
             transform: rotateX(46deg);
             transform-style: preserve-3d;
             display: flex; align-items: center; justify-content: center;
-            width: 100%; height: 74%;
+            width: 100%; flex: 1; min-height: 0;
             position: relative;
         }
         .ar-compass-ring {
             position: absolute;
-            width: min(195px, 68%);
+            width: min(175px, 66%);
             aspect-ratio: 1 / 1;
             border: 2px dashed rgba(0, 243, 255, 0.35);
             border-radius: 50%;
@@ -297,7 +329,7 @@
             pointer-events: none;
         }
         .ar-compass-ring span {
-            position: absolute; font-size: 0.72rem; font-weight: bold; color: rgba(0, 243, 255, 0.7);
+            position: absolute; font-size: 0.7rem; font-weight: bold; color: rgba(0, 243, 255, 0.7);
         }
         .ar-compass-ring .c-n { top: 2px; color: var(--hud-red); }
         .ar-compass-ring .c-e { right: 5px; }
@@ -305,7 +337,7 @@
         .ar-compass-ring .c-w { left: 5px; }
 
         #arArrowSvg {
-            width: min(155px, 50%);
+            width: min(140px, 48%);
             height: auto;
             filter: drop-shadow(0 0 14px rgba(0, 243, 255, 0.95));
             transition: transform 0.1s linear;
@@ -314,13 +346,6 @@
         @keyframes ar-float {
             0%, 100% { translate: 0 0; }
             50% { translate: 0 -6px; }
-        }
-        .ar-turn-info {
-            position: absolute; bottom: 8px; right: 10px;
-            font-size: 1.0rem; font-weight: bold;
-            color: var(--hud-green);
-            text-shadow: 0 0 10px rgba(8, 247, 143, 0.7);
-            letter-spacing: 0.8px;
         }
 
         /* ミニマップラッパー ＋ 航空写真切替ボタン */
@@ -466,8 +491,12 @@
             .hud-input-group input { padding: 5px 8px; font-size: 0.8rem; }
             .hud-input-group button { padding: 5px 8px; font-size: 0.8rem; }
 
-            .ar-turn-info { font-size: 0.85rem; }
-            #arArrowSvg { width: min(115px, 48%); }
+            .ar-arrow-box { padding: 6px; }
+            .ar-hud-label { font-size: 0.64rem; }
+            .ar-heading-badge { font-size: 0.62rem; }
+            .ar-turn-info { font-size: 0.8rem; }
+            .dir-chip { font-size: 0.6rem; padding: 2px 5px; }
+            #arArrowSvg { width: min(105px, 46%); }
         }
 
         /* 4分割ウィンドウなど縦幅が低い画面（高さ620px以下）用の超コンパクトモード */
@@ -501,11 +530,13 @@
             .hud-input-group button { padding: 3px 8px; font-size: 0.75rem; }
 
             .ar-nav-stage { gap: 6px; min-height: 45px; }
-            .ar-hud-label, .ar-heading-badge { font-size: 0.58rem; top: 3px; }
-            .indoor-dir-bar { left: 4px; bottom: 3px; gap: 2px; }
-            .dir-chip { font-size: 0.56rem; padding: 1px 3px; }
-            .ar-turn-info { font-size: 0.74rem; bottom: 3px; right: 6px; }
-            #arArrowSvg { width: 72px; }
+            .ar-arrow-box { padding: 4px; }
+            .ar-hud-label, .ar-heading-badge { font-size: 0.58rem; }
+            .ar-box-footer { gap: 2px; }
+            .indoor-dir-bar { gap: 2px; }
+            .dir-chip { font-size: 0.56rem; padding: 1px 4px; }
+            .ar-turn-info { font-size: 0.74rem; }
+            #arArrowSvg { width: 68px; }
             .map-wrapper { min-height: 40px; border-radius: 8px; }
             .map-aerial-btn { font-size: 0.58rem; padding: 2px 5px; top: 3px; right: 3px; }
             .user-marker { width: 16px; height: 16px; border-width: 2px; }
@@ -586,11 +617,13 @@
             <!-- 3D AR立体矢印 ＋ ミニマップ並列ステージ -->
             <div class="ar-nav-stage">
                 <div class="ar-arrow-box">
-                    <div class="ar-hud-label">
-                        <span class="track-dot" id="camTrackDot"></span>
-                        <span>AR HUD</span>
+                    <div class="ar-box-header">
+                        <div class="ar-hud-label">
+                            <span class="track-dot" id="camTrackDot"></span>
+                            <span>AR HUD</span>
+                        </div>
+                        <div class="ar-heading-badge" id="arHeadingInfo">CAM STANDBY</div>
                     </div>
-                    <div class="ar-heading-badge" id="arHeadingInfo">CAM STANDBY</div>
                     
                     <div class="ar-3d-plane">
                         <div class="ar-compass-ring" id="arCompassRing">
@@ -610,15 +643,16 @@
                         </svg>
                     </div>
 
-                    <!-- 室内テスト用 基準方角ボタン（北・東・南・西） -->
-                    <div class="indoor-dir-bar" title="室内テスト用：今向いている方角（北/東/南/西）をセット">
-                        <button class="dir-chip" onclick="setIndoorBaseHeading(0, this)">N</button>
-                        <button class="dir-chip" onclick="setIndoorBaseHeading(90, this)">E</button>
-                        <button class="dir-chip" onclick="setIndoorBaseHeading(180, this)">S</button>
-                        <button class="dir-chip" onclick="setIndoorBaseHeading(270, this)">W</button>
+                    <div class="ar-box-footer">
+                        <div class="ar-turn-info" id="arTurnText">ルート待機中</div>
+                        <!-- 室内テスト用 基準方角ボタン（北・東・南・西） -->
+                        <div class="indoor-dir-bar" title="室内テスト用：今向いている方角（北/東/南/西）をセット">
+                            <button class="dir-chip" onclick="setIndoorBaseHeading(0, this)">N</button>
+                            <button class="dir-chip" onclick="setIndoorBaseHeading(90, this)">E</button>
+                            <button class="dir-chip" onclick="setIndoorBaseHeading(180, this)">S</button>
+                            <button class="dir-chip" onclick="setIndoorBaseHeading(270, this)">W</button>
+                        </div>
                     </div>
-
-                    <div class="ar-turn-info" id="arTurnText">ルート待機中</div>
                 </div>
 
                 <div class="map-wrapper">
