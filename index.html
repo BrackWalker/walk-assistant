@@ -650,12 +650,46 @@
     </div>
 </div>
 
-<video id="video" autoplay playsinline></video>
+<video id="video" autoplay playsinline muted></video>
 <canvas id="canvas"></canvas>
 <canvas id="flowCanvas"></canvas>
 
 <script>
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+
+    /* =========================================================================
+       iPhone Safari 音声出力・マイク競合対策
+       ========================================================================= */
+    let jaVoice = null;
+    let isSpeechUnlocked = false;
+
+    function loadJapaneseVoice() {
+        if (!('speechSynthesis' in window)) return;
+        const voices = window.speechSynthesis.getVoices();
+        jaVoice = voices.find(v => v.lang === 'ja-JP' || v.lang === 'ja_JP') ||
+                  voices.find(v => v.lang.startsWith('ja')) || null;
+    }
+    if ('speechSynthesis' in window) {
+        loadJapaneseVoice();
+        window.speechSynthesis.onvoiceschanged = loadJapaneseVoice;
+    }
+
+    function unlockIosAudioAndSpeech() {
+        ensureAudioContext();
+        startSpeechRecognition();
+        if (!isSpeechUnlocked && 'speechSynthesis' in window) {
+            isSpeechUnlocked = true;
+            loadJapaneseVoice();
+            const dummy = new SpeechSynthesisUtterance(" ");
+            dummy.lang = 'ja-JP';
+            if (jaVoice) dummy.voice = jaVoice;
+            dummy.volume = 0.01;
+            window.speechSynthesis.speak(dummy);
+        }
+    }
+
+    window.addEventListener('pointerdown', unlockIosAudioAndSpeech);
+    window.addEventListener('touchstart', unlockIosAudioAndSpeech, { passive: true });
 
     /* =========================================================================
        近接警報システム（AIが危険対象 Lv.2以上を検知している時のみ「ピピピピ」電子音が鳴る）
@@ -679,8 +713,6 @@
             audioCtx.resume().catch(() => {});
         }
     }
-
-    window.addEventListener('pointerdown', ensureAudioContext, { once: false });
 
     function toggleProximityAlarm() {
         ensureAudioContext();
@@ -973,7 +1005,7 @@
     }
     applyMirrorMode();
 
-    /* 現在地はGPS取得後にセット（特定都市のハードコーディングを廃止） */
+    /* 現在地はGPS取得後にセット */
     let currentLat = null;
     let currentLon = null;
     let prevGpsLat = null;
@@ -1004,6 +1036,7 @@
     let latestOriginalText = "";
     let isTranslatingPhoto = false;
     let lastPhotoTriggerTime = 0;
+    let lastSentImageSignature = "";
 
     let currentRoute = [];
     let lastBearing = 0;
@@ -1423,7 +1456,7 @@
     }
 
     function selectCandidate(item) {
-        ensureAudioContext();
+        unlockIosAudioAndSpeech();
         resetAllUI();
         
         currentDestination = item.name;
@@ -1599,7 +1632,7 @@
     }
 
     function setManualDestination() {
-        ensureAudioContext();
+        unlockIosAudioAndSpeech();
         resetAllUI();
         const inputVal = document.getElementById('manualDest').value.trim();
         if (inputVal) {
@@ -1831,14 +1864,30 @@
         prevGrayFrame = currGray;
     }, 66);
 
-    navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false
-    })
-        .then((stream) => {
-            video.srcObject = stream;
-            initLocalObjectDetector();
-        })
+    async function startCameraStream() {
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+                facingMode: { ideal: "environment" },
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+                focusMode: { ideal: "continuous" }
+            },
+            audio: false
+        });
+        video.srcObject = stream;
+        const track = stream.getVideoTracks()[0];
+        if (track && track.getCapabilities) {
+            const caps = track.getCapabilities();
+            if (caps.focusMode && caps.focusMode.includes("continuous")) {
+                track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+            }
+        }
+        await video.play().catch(() => {});
+        return stream;
+    }
+
+    startCameraStream()
+        .then(() => initLocalObjectDetector())
         .catch((err) => console.warn(err));
 
     function setTranslationLoadingState(loading) {
@@ -1853,7 +1902,7 @@
         }
     }
 
-    function captureAndTranslate() {
+    async function captureAndTranslate() {
         if (isTranslatingPhoto) return;
         if (ws.readyState !== WebSocket.OPEN) {
             speakText("サーバーに接続されていません。");
@@ -1864,14 +1913,51 @@
             return;
         }
 
+        // iPhone Safari対策：フレーム描画更新が止まっている場合に強制再開
+        try {
+            if (video.paused) {
+                await video.play();
+            }
+        } catch (e) {}
+
+        // 最新フレーム描画を確実に待つ
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
         const vw = video.videoWidth || 1280;
         const vh = video.videoHeight || 720;
-        const scale = vw > 1280 ? (1280 / vw) : 1.0;
+        const maxSide = Math.max(vw, vh);
+        const scale = maxSide > 1280 ? (1280 / maxSide) : 1.0;
+
         canvas.width = Math.round(vw * scale);
         canvas.height = Math.round(vh * scale);
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const hiResImage = canvas.toDataURL('image/jpeg', 0.85);
 
+        const drawFreshFrame = () => {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.filter = 'blur(0.35px) contrast(1.06)';
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            ctx.filter = 'none';
+            return canvas.toDataURL('image/jpeg', 0.85);
+        };
+
+        let hiResImage = drawFreshFrame();
+        const currentSig = `${hiResImage.length}_${hiResImage.slice(-64)}`;
+
+        // Safariの不具合で前回と1ピクセルも変わらない画像が取れた場合、ストリームを再接続して撮り直す
+        if (currentSig === lastSentImageSignature) {
+            try {
+                const oldStream = video.srcObject;
+                if (oldStream) {
+                    oldStream.getTracks().forEach(t => t.stop());
+                }
+                await startCameraStream();
+                await new Promise(resolve => setTimeout(resolve, 350));
+                hiResImage = drawFreshFrame();
+            } catch (err) {
+                console.warn("Camera refresh failed:", err);
+            }
+        }
+
+        lastSentImageSignature = `${hiResImage.length}_${hiResImage.slice(-64)}`;
         setTranslationLoadingState(true);
 
         ws.send(JSON.stringify({
@@ -2016,13 +2102,11 @@
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
     function startSpeechRecognition() {
-        if (!recognition || isRecognizing) return;
+        if (!recognition || isRecognizing || isSpeaking) return;
         try {
             recognition.start();
         } catch (e) {}
     }
-
-    window.addEventListener('pointerdown', startSpeechRecognition);
 
     if (SpeechRecognition) {
         recognition = new SpeechRecognition();
@@ -2219,7 +2303,9 @@
         };
         recognition.onend = () => {
             isRecognizing = false;
-            setTimeout(startSpeechRecognition, 300);
+            if (!isSpeaking) {
+                setTimeout(startSpeechRecognition, 300);
+            }
         };
         startSpeechRecognition();
     }
@@ -2301,18 +2387,36 @@
     };
 
     function speakText(text) {
-        if (!('speechSynthesis' in window)) return;
+        if (!('speechSynthesis' in window) || !text) return;
+        loadJapaneseVoice();
+
+        // iPhone Safari対策：読み上げ中は一時的にマイク認識を止めて音声出力を確保
+        if (recognition && isRecognizing) {
+            try { recognition.abort(); } catch (e) {}
+            isRecognizing = false;
+        }
+
         window.speechSynthesis.cancel();
 
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = 'ja-JP';
-        utterance.rate = 1.15;
+        if (jaVoice) utterance.voice = jaVoice;
+        utterance.rate = 1.1;
+        utterance.volume = 1.0;
 
         utterance.onstart = () => { isSpeaking = true; };
-        utterance.onend = () => { isSpeaking = false; };
-        utterance.onerror = () => { isSpeaking = false; };
+        utterance.onend = () => {
+            isSpeaking = false;
+            setTimeout(startSpeechRecognition, 250);
+        };
+        utterance.onerror = () => {
+            isSpeaking = false;
+            setTimeout(startSpeechRecognition, 250);
+        };
 
-        window.speechSynthesis.speak(utterance);
+        setTimeout(() => {
+            window.speechSynthesis.speak(utterance);
+        }, 50);
     }
 </script>
 </body>
