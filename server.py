@@ -72,10 +72,10 @@ app = FastAPI()
 @app.get("/")
 async def get():
     try:
-        with open("index_3.html", "r", encoding="utf-8") as f:
+        with open("index.html", "r", encoding="utf-8") as f:
             return HTMLResponse(content=f.read())
     except FileNotFoundError:
-        return HTMLResponse(content="<h1>エラー: index_3.htmlが見つかりません。</h1>", status_code=404)
+        return HTMLResponse(content="<h1>エラー: index.htmlが見つかりません。</h1>", status_code=404)
 
 
 def is_abstract_search(raw_text: str) -> bool:
@@ -702,3 +702,4 @@ async def websocket_endpoint(websocket: WebSocket):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
+```[cite: 11]
