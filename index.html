@@ -239,21 +239,19 @@
             perspective: 440px;
         }
 
-        /* 上部ヘッダー（重なり防止：スマホ時は縦2行・PC時は左右配置） */
+        /* 上部ヘッダー（重なり防止のためAR HUDのみ表示） */
         .ar-box-header {
             width: 100%;
             display: flex;
-            flex-direction: row;
             align-items: center;
-            justify-content: space-between;
-            gap: 4px;
+            justify-content: flex-start;
             z-index: 5;
             flex-shrink: 0;
         }
         .ar-hud-label {
-            font-size: 0.7rem; color: var(--hud-cyan);
-            letter-spacing: 0.6px; font-weight: bold;
-            display: flex; align-items: center; gap: 4px;
+            font-size: 0.72rem; color: var(--hud-cyan);
+            letter-spacing: 0.8px; font-weight: bold;
+            display: flex; align-items: center; gap: 5px;
             white-space: nowrap;
         }
         .track-dot {
@@ -265,53 +263,32 @@
             background: var(--hud-green);
             box-shadow: 0 0 8px var(--hud-green);
         }
-        .ar-heading-badge {
-            font-size: 0.68rem; color: #88a0b0;
-            font-family: 'Courier New', Courier, monospace;
-            white-space: nowrap;
+
+        /* 重なり要素を完全非表示 */
+        .ar-heading-badge,
+        .indoor-dir-bar {
+            display: none !important;
         }
 
-        /* 下部フッター（テキストとN/E/S/Wボタンを完全に分離して縦配置） */
+        /* 下部フッター（方向テキストのみ中央配置） */
         .ar-box-footer {
             width: 100%;
             display: flex;
-            flex-direction: column;
             align-items: center;
-            gap: 6px;
+            justify-content: center;
             z-index: 5;
             flex-shrink: 0;
         }
         .ar-turn-info {
             width: 100%;
-            font-size: 0.94rem; font-weight: bold;
+            font-size: 0.96rem; font-weight: bold;
             color: var(--hud-green);
             text-shadow: 0 0 10px rgba(8, 247, 143, 0.7);
-            letter-spacing: 0.3px;
+            letter-spacing: 0.4px;
             text-align: center;
             line-height: 1.25;
             word-break: keep-all;
             overflow-wrap: break-word;
-        }
-
-        /* 室内テスト用 基準方角（N/E/S/W）クイック切替バー */
-        .indoor-dir-bar {
-            display: flex; gap: 4px; justify-content: center; flex-wrap: nowrap;
-        }
-        .dir-chip {
-            background: rgba(0, 243, 255, 0.1);
-            border: 1px solid rgba(0, 243, 255, 0.35);
-            color: #88a0b0;
-            font-size: 0.64rem;
-            font-weight: bold;
-            padding: 2px 5px;
-            border-radius: 4px;
-            cursor: pointer;
-            line-height: 1.1;
-        }
-        .dir-chip:hover, .dir-chip.selected {
-            background: var(--hud-cyan);
-            color: #000;
-            border-color: #fff;
         }
 
         .ar-3d-plane {
@@ -496,22 +473,12 @@
             .hud-input-group input { padding: 5px 8px; font-size: 0.8rem; }
             .hud-input-group button { padding: 5px 8px; font-size: 0.8rem; }
 
-            /* 極細ARボックス用：上部は縦2行に分離して絶対に重ならないようにする */
             .ar-nav-stage { gap: 6px; }
             .ar-arrow-box { padding: 6px 4px; }
-            .ar-box-header {
-                flex-direction: column;
-                align-items: center;
-                gap: 2px;
-            }
-            .ar-hud-label { font-size: 0.64rem; }
-            .ar-heading-badge { font-size: 0.6rem; }
-            .ar-box-footer { gap: 5px; }
-            .ar-turn-info { font-size: 0.78rem; line-height: 1.2; }
-            .indoor-dir-bar { gap: 3px; }
-            .dir-chip { font-size: 0.58rem; padding: 2px 4px; }
-            #arArrowSvg { width: min(92px, 54%); }
-            .ar-compass-ring { width: min(115px, 74%); }
+            .ar-hud-label { font-size: 0.66rem; }
+            .ar-turn-info { font-size: 0.84rem; line-height: 1.2; }
+            #arArrowSvg { width: min(98px, 56%); }
+            .ar-compass-ring { width: min(122px, 76%); }
         }
 
         /* 4分割ウィンドウなど縦幅が低い画面（高さ620px以下）用の超コンパクトモード */
@@ -546,11 +513,8 @@
 
             .ar-nav-stage { gap: 6px; min-height: 45px; }
             .ar-arrow-box { padding: 4px; }
-            .ar-hud-label, .ar-heading-badge { font-size: 0.56rem; }
-            .ar-box-footer { gap: 2px; }
-            .indoor-dir-bar { gap: 2px; }
-            .dir-chip { font-size: 0.54rem; padding: 1px 3px; }
-            .ar-turn-info { font-size: 0.72rem; }
+            .ar-hud-label { font-size: 0.58rem; }
+            .ar-turn-info { font-size: 0.74rem; }
             #arArrowSvg { width: 64px; }
             .map-wrapper { min-height: 40px; border-radius: 8px; }
             .map-aerial-btn { font-size: 0.58rem; padding: 2px 5px; top: 3px; right: 3px; }
@@ -637,7 +601,6 @@
                             <span class="track-dot" id="camTrackDot"></span>
                             <span>AR HUD</span>
                         </div>
-                        <div class="ar-heading-badge" id="arHeadingInfo">CAM STANDBY</div>
                     </div>
                     
                     <div class="ar-3d-plane">
@@ -660,13 +623,6 @@
 
                     <div class="ar-box-footer">
                         <div class="ar-turn-info" id="arTurnText">ルート待機中</div>
-                        <!-- 室内テスト用 基準方角ボタン（北・東・南・西） -->
-                        <div class="indoor-dir-bar" title="室内テスト用：今向いている方角（北/東/南/西）をセット">
-                            <button class="dir-chip" onclick="setIndoorBaseHeading(0, this)">N</button>
-                            <button class="dir-chip" onclick="setIndoorBaseHeading(90, this)">E</button>
-                            <button class="dir-chip" onclick="setIndoorBaseHeading(180, this)">S</button>
-                            <button class="dir-chip" onclick="setIndoorBaseHeading(270, this)">W</button>
-                        </div>
                     </div>
                 </div>
 
@@ -1117,19 +1073,9 @@
     window.addEventListener("deviceorientationabsolute", handleOrientation, true);
     window.addEventListener("deviceorientation", handleOrientation, true);
 
-    function setIndoorBaseHeading(deg, btnEl) {
-        gpsCourseHeading = deg;
-        visualYawOffset = 0;
-        manualSimOffset = 0;
-        document.querySelectorAll('.dir-chip').forEach(b => b.classList.remove('selected'));
-        if (btnEl) btnEl.classList.add('selected');
-        updateArArrowDisplay();
-    }
-
     function recalibrateHeading() {
         visualYawOffset = 0;
         manualSimOffset = 0;
-        document.querySelectorAll('.dir-chip').forEach(b => b.classList.remove('selected'));
         if (targetRouteBearing !== null) {
             gpsCourseHeading = targetRouteBearing;
         }
@@ -1161,22 +1107,17 @@
         const arrowEl = document.getElementById('arArrowSvg');
         const ringEl = document.getElementById('arCompassRing');
         const turnTextEl = document.getElementById('arTurnText');
-        const headingBadge = document.getElementById('arHeadingInfo');
         if (!arrowEl || !turnTextEl) return;
 
         let currentUserHeading;
-        let modeTag;
 
         if (deviceHeading !== null) {
             currentUserHeading = (deviceHeading + manualSimOffset) % 360;
-            modeTag = `IMU ${Math.round(currentUserHeading)}°`;
         } else {
             const baseHeading = (gpsCourseHeading !== null)
                 ? gpsCourseHeading
                 : (targetRouteBearing !== null ? targetRouteBearing : 0);
             currentUserHeading = (baseHeading + visualYawOffset + manualSimOffset + 360) % 360;
-            const yawSigned = Math.round(((visualYawOffset + manualSimOffset + 540) % 360) - 180);
-            modeTag = `向:${Math.round(currentUserHeading)}° (${yawSigned >= 0 ? '+' : ''}${yawSigned}°)`;
         }
 
         if (ringEl) {
@@ -1186,7 +1127,6 @@
         if (targetRouteBearing === null) {
             arrowEl.style.transform = `rotate(0deg)`;
             turnTextEl.innerText = isNavActive ? "ルート検索中..." : "ルート待機中";
-            headingBadge.innerText = modeTag;
             return;
         }
 
@@ -1199,7 +1139,6 @@
             : "";
 
         turnTextEl.innerText = distStr ? `${dirLabel}（約${distStr}）` : dirLabel;
-        headingBadge.innerText = modeTag;
     }
 
     function stopSpeaking() {
@@ -1730,7 +1669,6 @@
                 } else {
                     gpsCourseHeading = lerpAngle(gpsCourseHeading, walkedBearing, 0.65);
                 }
-                document.querySelectorAll('.dir-chip').forEach(b => b.classList.remove('selected'));
                 visualYawOffset *= 0.4;
                 prevGpsLat = newLat;
                 prevGpsLon = newLon;
