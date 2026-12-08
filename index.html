@@ -224,7 +224,7 @@
         /* AR誘導ビュー（3D立体矢印 ＋ 2Dミニマップ並列表示） */
         .ar-nav-stage {
             flex: 1; min-height: 80px;
-            display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 10px;
+            display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 10px;
             align-items: stretch;
         }
         .ar-arrow-box {
@@ -234,31 +234,31 @@
             position: relative;
             display: flex; flex-direction: column;
             align-items: center; justify-content: space-between;
-            padding: 8px;
+            padding: 8px 6px;
             overflow: hidden;
             perspective: 440px;
         }
 
-        /* 上部ヘッダー（重なり防止のためフレックス配置） */
+        /* 上部ヘッダー（重なり防止：スマホ時は縦2行・PC時は左右配置） */
         .ar-box-header {
             width: 100%;
             display: flex;
-            flex-wrap: wrap;
+            flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            gap: 2px 6px;
+            gap: 4px;
             z-index: 5;
             flex-shrink: 0;
         }
         .ar-hud-label {
             font-size: 0.7rem; color: var(--hud-cyan);
-            letter-spacing: 0.8px; font-weight: bold;
+            letter-spacing: 0.6px; font-weight: bold;
             display: flex; align-items: center; gap: 4px;
             white-space: nowrap;
         }
         .track-dot {
             width: 7px; height: 7px; border-radius: 50%;
-            background: #555; display: inline-block;
+            background: #555; display: inline-block; flex-shrink: 0;
             transition: background 0.15s, box-shadow 0.15s;
         }
         .track-dot.active {
@@ -271,39 +271,42 @@
             white-space: nowrap;
         }
 
-        /* 下部フッター（方向テキストとN/E/S/Wボタンを縦積みにして重なり防止） */
+        /* 下部フッター（テキストとN/E/S/Wボタンを完全に分離して縦配置） */
         .ar-box-footer {
             width: 100%;
             display: flex;
             flex-direction: column;
             align-items: center;
-            gap: 5px;
+            gap: 6px;
             z-index: 5;
             flex-shrink: 0;
         }
         .ar-turn-info {
-            font-size: 0.96rem; font-weight: bold;
+            width: 100%;
+            font-size: 0.94rem; font-weight: bold;
             color: var(--hud-green);
             text-shadow: 0 0 10px rgba(8, 247, 143, 0.7);
-            letter-spacing: 0.5px;
+            letter-spacing: 0.3px;
             text-align: center;
-            line-height: 1.2;
+            line-height: 1.25;
             word-break: keep-all;
+            overflow-wrap: break-word;
         }
 
         /* 室内テスト用 基準方角（N/E/S/W）クイック切替バー */
         .indoor-dir-bar {
-            display: flex; gap: 4px; justify-content: center;
+            display: flex; gap: 4px; justify-content: center; flex-wrap: nowrap;
         }
         .dir-chip {
             background: rgba(0, 243, 255, 0.1);
             border: 1px solid rgba(0, 243, 255, 0.35);
             color: #88a0b0;
-            font-size: 0.65rem;
+            font-size: 0.64rem;
             font-weight: bold;
-            padding: 2px 6px;
+            padding: 2px 5px;
             border-radius: 4px;
             cursor: pointer;
+            line-height: 1.1;
         }
         .dir-chip:hover, .dir-chip.selected {
             background: var(--hud-cyan);
@@ -317,10 +320,11 @@
             display: flex; align-items: center; justify-content: center;
             width: 100%; flex: 1; min-height: 0;
             position: relative;
+            overflow: hidden;
         }
         .ar-compass-ring {
             position: absolute;
-            width: min(175px, 66%);
+            width: min(160px, 64%);
             aspect-ratio: 1 / 1;
             border: 2px dashed rgba(0, 243, 255, 0.35);
             border-radius: 50%;
@@ -329,7 +333,7 @@
             pointer-events: none;
         }
         .ar-compass-ring span {
-            position: absolute; font-size: 0.7rem; font-weight: bold; color: rgba(0, 243, 255, 0.7);
+            position: absolute; font-size: 0.68rem; font-weight: bold; color: rgba(0, 243, 255, 0.7);
         }
         .ar-compass-ring .c-n { top: 2px; color: var(--hud-red); }
         .ar-compass-ring .c-e { right: 5px; }
@@ -337,7 +341,8 @@
         .ar-compass-ring .c-w { left: 5px; }
 
         #arArrowSvg {
-            width: min(140px, 48%);
+            width: min(130px, 46%);
+            max-height: 100%;
             height: auto;
             filter: drop-shadow(0 0 14px rgba(0, 243, 255, 0.95));
             transition: transform 0.1s linear;
@@ -345,7 +350,7 @@
         }
         @keyframes ar-float {
             0%, 100% { translate: 0 0; }
-            50% { translate: 0 -6px; }
+            50% { translate: 0 -4px; }
         }
 
         /* ミニマップラッパー ＋ 航空写真切替ボタン */
@@ -491,12 +496,22 @@
             .hud-input-group input { padding: 5px 8px; font-size: 0.8rem; }
             .hud-input-group button { padding: 5px 8px; font-size: 0.8rem; }
 
-            .ar-arrow-box { padding: 6px; }
+            /* 極細ARボックス用：上部は縦2行に分離して絶対に重ならないようにする */
+            .ar-nav-stage { gap: 6px; }
+            .ar-arrow-box { padding: 6px 4px; }
+            .ar-box-header {
+                flex-direction: column;
+                align-items: center;
+                gap: 2px;
+            }
             .ar-hud-label { font-size: 0.64rem; }
-            .ar-heading-badge { font-size: 0.62rem; }
-            .ar-turn-info { font-size: 0.8rem; }
-            .dir-chip { font-size: 0.6rem; padding: 2px 5px; }
-            #arArrowSvg { width: min(105px, 46%); }
+            .ar-heading-badge { font-size: 0.6rem; }
+            .ar-box-footer { gap: 5px; }
+            .ar-turn-info { font-size: 0.78rem; line-height: 1.2; }
+            .indoor-dir-bar { gap: 3px; }
+            .dir-chip { font-size: 0.58rem; padding: 2px 4px; }
+            #arArrowSvg { width: min(92px, 54%); }
+            .ar-compass-ring { width: min(115px, 74%); }
         }
 
         /* 4分割ウィンドウなど縦幅が低い画面（高さ620px以下）用の超コンパクトモード */
@@ -531,12 +546,12 @@
 
             .ar-nav-stage { gap: 6px; min-height: 45px; }
             .ar-arrow-box { padding: 4px; }
-            .ar-hud-label, .ar-heading-badge { font-size: 0.58rem; }
+            .ar-hud-label, .ar-heading-badge { font-size: 0.56rem; }
             .ar-box-footer { gap: 2px; }
             .indoor-dir-bar { gap: 2px; }
-            .dir-chip { font-size: 0.56rem; padding: 1px 4px; }
-            .ar-turn-info { font-size: 0.74rem; }
-            #arArrowSvg { width: 68px; }
+            .dir-chip { font-size: 0.54rem; padding: 1px 3px; }
+            .ar-turn-info { font-size: 0.72rem; }
+            #arArrowSvg { width: 64px; }
             .map-wrapper { min-height: 40px; border-radius: 8px; }
             .map-aerial-btn { font-size: 0.58rem; padding: 2px 5px; top: 3px; right: 3px; }
             .user-marker { width: 16px; height: 16px; border-width: 2px; }
