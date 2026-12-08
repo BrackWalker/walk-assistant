@@ -1,6 +1,4 @@
-import os
 import sys
-import io
 import base64
 import json
 import logging
@@ -14,7 +12,6 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import requests
 import numpy as np
-from gtts import gTTS
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 
@@ -42,40 +39,23 @@ try:
 except ImportError:
     kakasi = None
 
-YAHOO_CLIENT_ID = os.environ.get("YAHOO_CLIENT_ID", "")
+YAHOO_CLIENT_ID = "dmVyPTIwMjUwNyZpZD1yME52WEJwUzVDJmhhc2g9TlRrek5HUXlPREJtTjJZek4yTTJNZw"
 STORE_KEYWORDS = ["店", "歯科", "クリニック", "医院", "病院", "カーブス", "ビル", "サロン", "スクール", "教室", "薬局", "駐車場"]
-PUBLIC_OFFICE_KEYWORDS = ["庁舎", "総務部", "市役所", "県庁", "区役所", "役場", "警察署", "消防署", "税務署", "ハローワーク", "労働局", "法務局"]
-
-GENRE_GC_MAP = {
-    "ラーメン": "0106",
-    "らーめん": "0106",
-    "カフェ": "0115",
-    "喫茶": "0115",
-    "コーヒー": "0115",
-    "ファミレス": "0114",
-    "居酒屋": "0110",
-    "コンビニ": "0402003",
-    "スーパー": "0401",
-    "ドラッグストア": "0403",
-    "薬局": "0403",
-    "銀行": "0408",
-    "郵便局": "0409",
-    "病院": "0404",
-    "駅": "0301",
-}
 
 DEFAULT_LAT = 33.2382
 DEFAULT_LON = 131.6126
 REROUTE_DISTANCE_M = 30.0
-RESEARCH_SHIFT_DISTANCE_M = 100.0
 MAX_VARIANTS = 5
 KANA_ONLY_RE = re.compile(r"^[ぁ-ゖァ-ヺー]+$")
 
 try:
-    from detector_module import detect_objects
+    from detector_module_2 import detect_objects
 except ImportError:
-    def detect_objects(frame):
-        return {"objects": [], "warning_msg": None}
+    try:
+        from detector_module import detect_objects
+    except ImportError:
+        def detect_objects(frame):
+            return {"objects": [], "warning_msg": None}
 
 try:
     from 翻訳こんにゃく import translate_image_text
@@ -83,47 +63,17 @@ except ImportError:
     def translate_image_text(frame):
         return {"original_text": "", "translated_text": "", "display_msg": "テキストは検出されませんでした"}
 
-try:
-    from map_nav_module import get_navigation_instruction
-except ImportError:
-    get_navigation_instruction = None
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("server")
 
 app = FastAPI()
 
 
-def synthesize_speech_mp3_b64(text: str) -> str | None:
-    """テキストを日本語MP3に変換し、Base64文字列を返す（失敗時はNone）"""
-    if not text or not str(text).strip():
-        return None
-    try:
-        clean = str(text).strip()[:220]
-        buf = io.BytesIO()
-        tts = gTTS(text=clean, lang="ja")
-        tts.write_to_fp(buf)
-        buf.seek(0)
-        raw_mp3 = buf.read()
-        if not raw_mp3:
-            return None
-        return base64.b64encode(raw_mp3).decode("ascii")
-    except Exception as e:
-        logger.warning(f"gTTS synthesis failed: {e}")
-        return None
-
-
 @app.get("/")
 async def get():
     try:
         with open("index.html", "r", encoding="utf-8") as f:
-            return HTMLResponse(
-                content=f.read(),
-                headers={
-                    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-                    "Pragma": "no-cache",
-                },
-            )
+            return HTMLResponse(content=f.read())
     except FileNotFoundError:
         return HTMLResponse(content="<h1>エラー: index.htmlが見つかりません。</h1>", status_code=404)
 
@@ -131,23 +81,12 @@ async def get():
 def is_abstract_search(raw_text: str) -> bool:
     if not raw_text:
         return False
-    abstract_keywords = [
-        "近く", "ちかく", "周辺", "しゅうへん", "このあたり", "この辺", "おすすめ", "人気",
-        "ラーメン", "らーめん", "カフェ", "コンビニ", "ファミレス", "居酒屋", "スーパー", "薬局", "ドラッグストア", "銀行", "郵便局", "病院"
-    ]
+    abstract_keywords = ["近く", "ちかく", "周辺", "しゅうへん", "このあたり", "この辺", "おすすめ", "人気", "ラーメン", "カフェ", "コンビニ", "ファミレス", "居酒屋"]
     return any(kw in raw_text for kw in abstract_keywords)
-
-
-def detect_genre_code(keyword: str) -> str | None:
-    for kw, gc in GENRE_GC_MAP.items():
-        if kw in keyword:
-            return gc
-    return None
 
 
 WAKE_WORD_PATTERNS = [
     r"hey\s*beki", r"ヘイ\s*ベキ", r"ヘイベキ", r"ヘイビー", r"ヘビキ",
-    r"平気", r"へいき", r"ヘイキ", r"兵気", r"閉気", r"平機", r"兵機", r"平静", r"へいせい",
     r"hey", r"beki", r"ベキ", r"ヘイ", r"へいべき", r"べき", r"へい",
 ]
 
@@ -263,7 +202,7 @@ def deduplicate_candidates(candidates):
         is_too_close = False
         for uc in unique_candidates:
             dist = calculate_distance_meters(c["lat"], c["lon"], uc["lat"], uc["lon"])
-            if dist < 80:
+            if dist < 150:
                 is_too_close = True
                 break
 
@@ -276,19 +215,8 @@ def deduplicate_candidates(candidates):
     return unique_candidates
 
 
-def filter_candidates_by_intent(candidates, search_hira, raw_query="", is_abstract=False):
-    if not candidates:
-        return candidates
-
-    if is_abstract:
-        non_public = [
-            c for c in candidates
-            if not any(pk in c["name"] for pk in PUBLIC_OFFICE_KEYWORDS)
-        ]
-        if non_public:
-            candidates = non_public
-
-    if not search_hira:
+def filter_candidates_by_intent(candidates, search_hira, raw_query=""):
+    if not candidates or not search_hira:
         return candidates
 
     is_station_query = search_hira.endswith("えき") or (raw_query or "").endswith("駅")
@@ -326,22 +254,13 @@ def _match_factor(name_hira: str, search_hira: str) -> float:
     return 15.0 + len_diff
 
 
-def score_candidate(item, readings, hit_variants, cur_lat, cur_lon, is_abstract, core_keyword=""):
+def score_candidate(item, readings, hit_variants, cur_lat, cur_lon, is_abstract):
     dist_km = calculate_distance_meters(cur_lat, cur_lon, item["lat"], item["lon"]) / 1000.0
-    name = item["name"].strip()
-    genre = item.get("genre", "")
 
     if is_abstract:
-        core = re.sub(r"(?:屋|や|店|さん)$", "", core_keyword).strip()
-        matched_keyword = False
-        if core and (core in name or core in genre):
-            matched_keyword = True
-        if item.get("gc_matched"):
-            matched_keyword = True
+        return dist_km
 
-        penalty = 0.0 if matched_keyword else 50.0
-        return dist_km + penalty
-
+    name = item["name"].strip()
     name_no_paren = re.sub(r"[\(（][^\)）]*[\)）]", "", name).strip()
     name_reads = {reading_of(name)}
     if name_no_paren:
@@ -375,8 +294,7 @@ def search_destination_via_yahoo(keyword: str, lat: float, lon: float,
 
     primary = variants[0]
     readings = [reading_of(v) for v in variants]
-    genre_code = detect_genre_code(primary) if is_abstract else None
-    logger.info(f"Yahoo search variants: {list(zip(variants, readings))}, abstract={is_abstract}, gc={genre_code}")
+    logger.info(f"Yahoo search variants: {list(zip(variants, readings))}")
 
     url = "https://map.yahooapis.jp/search/local/V1/localSearch"
     headers = {
@@ -384,19 +302,18 @@ def search_destination_via_yahoo(keyword: str, lat: float, lon: float,
         "Client-Id": YAHOO_CLIENT_ID
     }
 
-    def fetch_yahoo(query_text, extra_params=None, gc_used=False):
+    def fetch_yahoo(query_text, extra_params=None):
         params = {
             "appid": YAHOO_CLIENT_ID,
+            "query": query_text,
             "lat": lat,
             "lon": lon,
-            "results": 15,
+            "results": 10,
             "output": "json"
         }
-        if query_text:
-            params["query"] = query_text
         if is_abstract:
-            params["dist"] = 3
-            params["sort"] = "hybrid"
+            params["dist"] = 5
+            params["sort"] = "dist"
         if extra_params:
             params.update(extra_params)
         params = {k: v for k, v in params.items() if v is not None}
@@ -413,17 +330,13 @@ def search_destination_via_yahoo(keyword: str, lat: float, lon: float,
                         parts = coords_str.split(",")
                         if len(parts) < 2:
                             continue
-                        prop = item.get("Property") if isinstance(item.get("Property"), dict) else {}
-                        yomi = prop.get("Yomi", "")
-                        genres = prop.get("Genre", [])
-                        genre_str = " ".join(g.get("Name", "") for g in genres if isinstance(g, dict))
+                        prop = item.get("Property")
+                        yomi = prop.get("Yomi", "") if isinstance(prop, dict) else ""
                         results.append({
                             "name": name,
                             "lat": float(parts[1]),
                             "lon": float(parts[0]),
-                            "yomi": yomi,
-                            "genre": genre_str,
-                            "gc_matched": gc_used
+                            "yomi": yomi
                         })
                 return results
             else:
@@ -435,54 +348,41 @@ def search_destination_via_yahoo(keyword: str, lat: float, lon: float,
         return []
 
     jobs = []
-    if is_abstract:
-        core_q = re.sub(r"(?:屋|や|さん)$", "", primary).strip() or primary
-        if genre_code:
-            jobs.append((0, None, {"gc": genre_code, "sort": "dist"}, True))
-            jobs.append((0, core_q, {"gc": genre_code, "sort": "dist"}, True))
-        jobs.append((0, primary, {"sort": "hybrid"}, False))
-        if core_q != primary:
-            jobs.append((0, core_q, {"sort": "hybrid"}, False))
-    else:
-        seen_q = set()
-        for i, v in enumerate(variants):
-            for q in (readings[i], v):
-                if q and q not in seen_q:
-                    seen_q.add(q)
-                    jobs.append((i, q, None, False))
-        jobs = jobs[:8]
+    seen_q = set()
+    for i, v in enumerate(variants):
+        for q in (readings[i], v):
+            if q and q not in seen_q:
+                seen_q.add(q)
+                jobs.append((i, q, None))
+    jobs = jobs[:8]
 
     merged = {}
 
     def run_jobs(job_list):
         def _run(job):
-            return job[0], fetch_yahoo(job[1], job[2], job[3])
+            return job[0], fetch_yahoo(job[1], job[2])
         with ThreadPoolExecutor(max_workers=4) as ex:
             for vi, items in ex.map(_run, job_list):
                 for it in items:
                     key = (it["name"], round(it["lat"], 4), round(it["lon"], 4))
                     if key not in merged:
                         merged[key] = {"item": it, "hits": set()}
-                    elif it.get("gc_matched"):
-                        merged[key]["item"]["gc_matched"] = True
                     merged[key]["hits"].add(vi)
 
     run_jobs(jobs)
 
     if not merged:
         national = {"lat": None, "lon": None, "dist": None, "sort": None}
-        run_jobs([(0, primary, national, False)])
+        run_jobs([(i, q, national) for (i, q, _) in jobs[:3]])
 
     entries = list(merged.values())
     if not entries:
         return [], primary
 
-    entries.sort(key=lambda e: score_candidate(
-        e["item"], readings, e["hits"], lat, lon, is_abstract, primary
-    ))
+    entries.sort(key=lambda e: score_candidate(e["item"], readings, e["hits"], lat, lon, is_abstract))
     candidates = [e["item"] for e in entries]
 
-    intent_filtered = filter_candidates_by_intent(candidates, readings[0], primary, is_abstract)
+    intent_filtered = filter_candidates_by_intent(candidates, readings[0], primary)
     unique_candidates = deduplicate_candidates(intent_filtered)
 
     return unique_candidates, primary
@@ -554,16 +454,16 @@ def generate_navigation_response(dest_name, current_lat, current_lon, is_confirm
 
 
 async def build_confirmed_nav(dest_name, lat, lon, candidates, is_abstract):
-    if get_navigation_instruction is not None:
-        try:
-            nav_res = await asyncio.to_thread(
-                get_navigation_instruction, dest_name, lat, lon, True, candidates, is_abstract
-            )
-            if isinstance(nav_res, dict) and nav_res.get("success") and nav_res.get("route_coords"):
-                return nav_res
-            logger.warning(f"Map Nav Module returned no route: {nav_res}")
-        except Exception as e:
-            logger.error(f"Map Nav Module error, using fallback: {e}")
+    try:
+        from map_nav_module import get_navigation_instruction
+        nav_res = await asyncio.to_thread(
+            get_navigation_instruction, dest_name, lat, lon, True, candidates, is_abstract
+        )
+        if isinstance(nav_res, dict) and nav_res.get("success") and nav_res.get("route_coords"):
+            return nav_res
+        logger.warning(f"Map Nav Module returned no route: {nav_res}")
+    except Exception as e:
+        logger.error(f"Map Nav Module error, using fallback: {e}")
     return generate_navigation_response(dest_name, lat, lon, True, candidates)
 
 
@@ -590,8 +490,6 @@ async def websocket_endpoint(websocket: WebSocket):
     cached_nav_res = None
     cached_yahoo = []
     last_is_abstract = False
-    last_search_lat = None
-    last_search_lon = None
     last_nav_lat = None
     last_nav_lon = None
     nav_speak = True
@@ -617,15 +515,11 @@ async def websocket_endpoint(websocket: WebSocket):
                 photo_b64 = data.get("image")
                 photo_frame = await asyncio.to_thread(base64_to_cv2, photo_b64) if photo_b64 else None
                 trans_res = await asyncio.to_thread(translate_image_text, photo_frame)
-                translated_txt = (trans_res.get("translated_text") or "").strip()
-                spoken_phrase = f"「{translated_txt}」と書いてあります。" if translated_txt else "文字が見つかりませんでした。"
-                audio_b64 = await asyncio.to_thread(synthesize_speech_mp3_b64, spoken_phrase)
                 try:
                     await websocket.send_text(json.dumps({
                         "type": "translation_result",
                         "original_text": trans_res.get("original_text", ""),
-                        "translated_text": translated_txt,
-                        "audio_b64": audio_b64,
+                        "translated_text": trans_res.get("translated_text", ""),
                         "epoch": client_epoch
                     }, ensure_ascii=False))
                 except RuntimeError:
@@ -658,13 +552,8 @@ async def websocket_endpoint(websocket: WebSocket):
             if ask_details:
                 target_place = raw_incoming_dest if raw_incoming_dest else (current_destination if current_destination else "現在地")
                 info_msg = f"{target_place} 周辺の案内情報です。"
-                audio_b64 = await asyncio.to_thread(synthesize_speech_mp3_b64, info_msg)
                 await websocket.send_text(json.dumps({
-                    "type": "detail_info",
-                    "speech_msg": info_msg,
-                    "nav_msg": info_msg,
-                    "audio_b64": audio_b64,
-                    "epoch": client_epoch
+                    "type": "detail_info", "speech_msg": info_msg, "nav_msg": info_msg, "epoch": client_epoch
                 }))
                 continue
 
@@ -674,8 +563,6 @@ async def websocket_endpoint(websocket: WebSocket):
                 last_is_confirmed = None
                 cached_nav_res = None
                 cached_yahoo = []
-                last_search_lat = None
-                last_search_lon = None
                 last_nav_lat = None
                 last_nav_lon = None
                 nav_speak = True
@@ -683,24 +570,15 @@ async def websocket_endpoint(websocket: WebSocket):
                 parsed_dest = clean_noise_strictly(raw_incoming_dest)
                 target_dest = parsed_dest if parsed_dest else raw_incoming_dest
 
-                shifted_from_search = (
-                    not is_confirmed
-                    and last_search_lat is not None
-                    and last_search_lon is not None
-                    and calculate_distance_meters(lat, lon, last_search_lat, last_search_lon) > RESEARCH_SHIFT_DISTANCE_M
-                )
-
                 need_search = (
                     target_dest != last_searched_dest
                     or is_confirmed != last_is_confirmed
                     or cached_nav_res is None
-                    or shifted_from_search
                 )
 
                 if need_search:
                     last_searched_dest = target_dest
                     last_is_confirmed = is_confirmed
-                    last_search_lat, last_search_lon = lat, lon
                     nav_speak = True
 
                     sel_ok = (
@@ -749,7 +627,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     and calculate_distance_meters(lat, lon, last_nav_lat, last_nav_lon) > REROUTE_DISTANCE_M
                 ):
                     last_nav_lat, last_nav_lon = lat, lon
-                    nav_speak = True
+                    nav_speak = False
                     cached_nav_res = await build_confirmed_nav(
                         current_destination, lat, lon, cached_yahoo, last_is_abstract
                     )
@@ -795,12 +673,6 @@ async def websocket_endpoint(websocket: WebSocket):
                   and cached_nav_res is not None and not candidates):
                 speech_msg = f"「{current_destination}」の候補が見つかりませんでした。"
 
-            audio_b64 = None
-            if speech_msg:
-                audio_b64 = await asyncio.to_thread(synthesize_speech_mp3_b64, speech_msg)
-                if nav_msg and speech_msg == nav_msg and is_confirmed:
-                    nav_speak = False
-
             response = {
                 "type": "analysis_result",
                 "detector_msg": detector_msg,
@@ -808,7 +680,6 @@ async def websocket_endpoint(websocket: WebSocket):
                 "parsed_keyword": current_destination,
                 "nav_msg": nav_msg if is_confirmed else "",
                 "speech_msg": speech_msg,
-                "audio_b64": audio_b64,
                 "dest_lat": dest_lat,
                 "dest_lon": dest_lon,
                 "route_coords": route_coords if is_confirmed else [],
@@ -831,3 +702,4 @@ async def websocket_endpoint(websocket: WebSocket):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
+```[cite: 11]
