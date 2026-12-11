@@ -836,10 +836,13 @@
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
 
     /* =========================================================================
-       iPhone Safari 音声出力・マイク競合対策
+       iPhone Safari 音声出力・マイク競合対策（カメラ起動後に時間差で自動起動＋ハング復旧）
        ========================================================================= */
     let jaVoice = null;
     let isSpeechUnlocked = false;
+    let isCameraReadyForMic = false;
+    let lastMicActivityTime = Date.now();
+    let speakFallbackTimer = null;
 
     function loadJapaneseVoice() {
         if (!('speechSynthesis' in window)) return;
@@ -854,7 +857,6 @@
 
     function unlockIosAudioAndSpeech() {
         ensureAudioContext();
-        startSpeechRecognition();
         if (!isSpeechUnlocked && 'speechSynthesis' in window) {
             isSpeechUnlocked = true;
             loadJapaneseVoice();
@@ -863,6 +865,9 @@
             if (jaVoice) dummy.voice = jaVoice;
             dummy.volume = 0.01;
             window.speechSynthesis.speak(dummy);
+        }
+        if (isCameraReadyForMic && !isRecognizing && !isSpeaking) {
+            startSpeechRecognition();
         }
     }
 
@@ -2060,9 +2065,23 @@
         return stream;
     }
 
+    // ① カメラ起動完了後に時間差（0.8秒後）で音声認識を自動起動してハードウェア競合を防ぐ
     startCameraStream()
-        .then(() => initLocalObjectDetector())
-        .catch((err) => console.warn(err));
+        .then(() => {
+            initLocalObjectDetector();
+            setTimeout(() => {
+                isCameraReadyForMic = true;
+                startSpeechRecognition();
+            }, 800);
+        })
+        .catch((err) => {
+            console.warn(err);
+            // カメラが拒否された環境でも音声認識は起動させる
+            setTimeout(() => {
+                isCameraReadyForMic = true;
+                startSpeechRecognition();
+            }, 800);
+        });
 
     function setTranslationLoadingState(loading) {
         isTranslatingPhoto = loading;
@@ -2269,28 +2288,36 @@
         return null;
     }
 
+    /* =========================================================================
+       音声認識エンジン（1フレーズごとの自動再スタート＋無音ハング自動復旧）
+       ========================================================================= */
     let isRecognizing = false;
+    let micRestartTimer = null;
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    function startSpeechRecognition() {
-        if (!recognition || isRecognizing || isSpeaking) return;
-        try {
-            recognition.start();
-        } catch (e) {}
-    }
+    function createRecognitionInstance() {
+        if (!SpeechRecognition) return null;
+        const rec = new SpeechRecognition();
+        rec.lang = 'ja-JP';
+        rec.continuous = false; // iOS Safariではfalseにして1発話ごとに再接続する方がハングしない
+        rec.interimResults = true;
+        rec.maxAlternatives = 5;
 
-    if (SpeechRecognition) {
-        recognition = new SpeechRecognition();
-        recognition.lang = 'ja-JP';
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        recognition.maxAlternatives = 5;
-
-        recognition.onstart = () => {
+        rec.onstart = () => {
             isRecognizing = true;
+            lastMicActivityTime = Date.now();
         };
 
-        recognition.onresult = (event) => {
+        rec.onsoundstart = () => {
+            lastMicActivityTime = Date.now();
+        };
+
+        rec.onspeechstart = () => {
+            lastMicActivityTime = Date.now();
+        };
+
+        rec.onresult = (event) => {
+            lastMicActivityTime = Date.now();
             let rawText = "";
             let isFinal = false;
             let lastResult = null;
@@ -2465,21 +2492,63 @@
             }
         };
 
-        recognition.onerror = (e) => {
+        rec.onerror = (e) => {
             isRecognizing = false;
             console.warn("Speech Error:", e.error);
             if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
                 document.getElementById('micStatus').innerText = "⚠️ マイクが許可されていません（HTTPS接続と権限を確認）";
+                return;
+            }
+            if (!isSpeaking) {
+                scheduleMicRestart(350);
             }
         };
-        recognition.onend = () => {
+
+        rec.onend = () => {
             isRecognizing = false;
             if (!isSpeaking) {
-                setTimeout(startSpeechRecognition, 300);
+                scheduleMicRestart(180);
             }
         };
-        startSpeechRecognition();
+
+        return rec;
     }
+
+    function scheduleMicRestart(delayMs) {
+        if (micRestartTimer) clearTimeout(micRestartTimer);
+        micRestartTimer = setTimeout(() => {
+            startSpeechRecognition();
+        }, delayMs);
+    }
+
+    function startSpeechRecognition() {
+        if (!SpeechRecognition || isRecognizing || isSpeaking || !isCameraReadyForMic) return;
+        try {
+            if (!recognition) {
+                recognition = createRecognitionInstance();
+            }
+            recognition.start();
+            lastMicActivityTime = Date.now();
+        } catch (e) {
+            isRecognizing = false;
+            recognition = null;
+            scheduleMicRestart(500);
+        }
+    }
+
+    // バックグラウンド監視タイマー：無音ハングや停止状態を自動検知して再生成・再開する
+    setInterval(() => {
+        if (!isCameraReadyForMic || isSpeaking) return;
+        const idleMs = Date.now() - lastMicActivityTime;
+        if (!isRecognizing || idleMs > 10000) {
+            if (recognition) {
+                try { recognition.abort(); } catch (e) {}
+                recognition = null;
+            }
+            isRecognizing = false;
+            startSpeechRecognition();
+        }
+    }, 3500);
 
     function updateTranslationCards(translated, original) {
         ['startTransMsg', 'navTransMsg'].forEach(id => {
@@ -2566,6 +2635,7 @@
             isRecognizing = false;
         }
 
+        if (speakFallbackTimer) clearTimeout(speakFallbackTimer);
         window.speechSynthesis.cancel();
 
         const utterance = new SpeechSynthesisUtterance(text);
@@ -2574,15 +2644,25 @@
         utterance.rate = 1.1;
         utterance.volume = 1.0;
 
-        utterance.onstart = () => { isSpeaking = true; };
-        utterance.onend = () => {
-            isSpeaking = false;
-            setTimeout(startSpeechRecognition, 250);
+        const finishSpeaking = () => {
+            if (speakFallbackTimer) {
+                clearTimeout(speakFallbackTimer);
+                speakFallbackTimer = null;
+            }
+            if (isSpeaking) {
+                isSpeaking = false;
+                scheduleMicRestart(250);
+            }
         };
-        utterance.onerror = () => {
-            isSpeaking = false;
-            setTimeout(startSpeechRecognition, 250);
+
+        utterance.onstart = () => {
+            isSpeaking = true;
+            // iOS Safariでonendが発火しないバグへの保険（文字数×180ms＋2秒で強制解除）
+            const maxMs = Math.max(3000, text.length * 180 + 2000);
+            speakFallbackTimer = setTimeout(finishSpeaking, maxMs);
         };
+        utterance.onend = finishSpeaking;
+        utterance.onerror = finishSpeaking;
 
         setTimeout(() => {
             window.speechSynthesis.speak(utterance);
