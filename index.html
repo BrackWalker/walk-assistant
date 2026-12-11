@@ -918,8 +918,29 @@
         loadJapaneseVoice();
         isSpeechUnlocked = true;
 
-        // ユーザー操作の直後なので確実に声が出る
-        speakText("起動しました。ご用件をどうぞ。");
+        // iPhone Safari対策：setTimeoutを挟まず、タップの同期処理内で直接 speak() を呼ぶ
+        if ('speechSynthesis' in window) {
+            if (recognition && isRecognizing) {
+                try { recognition.abort(); } catch (e) {}
+                isRecognizing = false;
+            }
+            window.speechSynthesis.cancel();
+            const greeting = new SpeechSynthesisUtterance("起動しました。ご用件をどうぞ。");
+            greeting.lang = 'ja-JP';
+            if (jaVoice) greeting.voice = jaVoice;
+            greeting.rate = 1.1;
+            greeting.volume = 1.0;
+            greeting.onstart = () => { isSpeaking = true; };
+            greeting.onend = () => {
+                isSpeaking = false;
+                scheduleMicRestart(250);
+            };
+            greeting.onerror = () => {
+                isSpeaking = false;
+                scheduleMicRestart(250);
+            };
+            window.speechSynthesis.speak(greeting);
+        }
 
         // 画面スリープ防止（対応ブラウザのみ）
         if ('wakeLock' in navigator) {
