@@ -836,7 +836,7 @@
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
 
     /* =========================================================================
-       iPhone Safari 音声出力・マイク競合対策（カメラ起動後に時間差で自動起動＋ハング復旧）
+       iPhone Safari 音声出力・マイク競合対策（起動直後アンロック＋音声入力時自動解除）
        ========================================================================= */
     let jaVoice = null;
     let isSpeechUnlocked = false;
@@ -855,24 +855,29 @@
         window.speechSynthesis.onvoiceschanged = loadJapaneseVoice;
     }
 
-    function unlockIosAudioAndSpeech() {
+    function unlockIosAudioAndSpeech(withGreeting = false) {
         ensureAudioContext();
         if (!isSpeechUnlocked && 'speechSynthesis' in window) {
-            isSpeechUnlocked = true;
             loadJapaneseVoice();
-            const dummy = new SpeechSynthesisUtterance(" ");
-            dummy.lang = 'ja-JP';
-            if (jaVoice) dummy.voice = jaVoice;
-            dummy.volume = 0.01;
-            window.speechSynthesis.speak(dummy);
+            if (withGreeting) {
+                speakText("起動しました。ご用件をどうぞ。");
+                isSpeechUnlocked = true;
+            } else {
+                const dummy = new SpeechSynthesisUtterance(" ");
+                dummy.lang = 'ja-JP';
+                if (jaVoice) dummy.voice = jaVoice;
+                dummy.volume = 0.01;
+                dummy.onstart = () => { isSpeechUnlocked = true; };
+                window.speechSynthesis.speak(dummy);
+            }
         }
         if (isCameraReadyForMic && !isRecognizing && !isSpeaking) {
             startSpeechRecognition();
         }
     }
 
-    window.addEventListener('pointerdown', unlockIosAudioAndSpeech);
-    window.addEventListener('touchstart', unlockIosAudioAndSpeech, { passive: true });
+    window.addEventListener('pointerdown', () => unlockIosAudioAndSpeech(false));
+    window.addEventListener('touchstart', () => unlockIosAudioAndSpeech(false), { passive: true });
 
     /* =========================================================================
        近接警報システム（AIが危険対象 Lv.2以上を検知している時のみ「ピピピピ」電子音が鳴る）
@@ -1636,7 +1641,7 @@
     }
 
     function selectCandidate(item) {
-        unlockIosAudioAndSpeech();
+        unlockIosAudioAndSpeech(false);
         resetAllUI();
         
         currentDestination = item.name;
@@ -1812,7 +1817,7 @@
     }
 
     function setManualDestination() {
-        unlockIosAudioAndSpeech();
+        unlockIosAudioAndSpeech(false);
         resetAllUI();
         const inputVal = document.getElementById('manualDest').value.trim();
         if (inputVal) {
@@ -2065,13 +2070,15 @@
         return stream;
     }
 
-    // ① カメラ起動完了後に時間差（0.8秒後）で音声認識を自動起動してハードウェア競合を防ぐ
+    // ① カメラ起動完了後に時間差で音声認識と初期アナウンスを自動起動
     startCameraStream()
         .then(() => {
             initLocalObjectDetector();
             setTimeout(() => {
                 isCameraReadyForMic = true;
                 startSpeechRecognition();
+                // 起動直後に音声出力のロック解除を試みる
+                unlockIosAudioAndSpeech(true);
             }, 800);
         })
         .catch((err) => {
@@ -2080,6 +2087,7 @@
             setTimeout(() => {
                 isCameraReadyForMic = true;
                 startSpeechRecognition();
+                unlockIosAudioAndSpeech(true);
             }, 800);
         });
 
@@ -2318,6 +2326,9 @@
 
         rec.onresult = (event) => {
             lastMicActivityTime = Date.now();
+            if (!isSpeechUnlocked) {
+                unlockIosAudioAndSpeech(false);
+            }
             let rawText = "";
             let isFinal = false;
             let lastResult = null;
