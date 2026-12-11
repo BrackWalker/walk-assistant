@@ -36,7 +36,7 @@
         }
         body {
             font-family: 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-            padding: clamp(6px, 1.2vmin, 12px);
+            padding: 4px;
             color: #fff;
             position: relative;
             display: flex;
@@ -57,7 +57,7 @@
             min-height: 0;
             display: flex;
             flex-direction: column;
-            gap: clamp(6px, 1.2vmin, 12px);
+            gap: 4px;
             overflow: hidden;
         }
         #video, #canvas, #flowCanvas { display: none; }
@@ -66,19 +66,22 @@
         .hud-top-wrapper {
             display: flex;
             align-items: center;
+            flex-wrap: nowrap;
             gap: clamp(4px, 0.8vw, 8px);
             flex-shrink: 0;
             min-width: 0;
         }
         .hud-top-bar {
             flex: 1;
+            flex-basis: auto;
+            order: 0;
             min-width: 0;
             background: var(--hud-bg);
             border: 1px solid var(--hud-cyan);
             border-radius: 16px;
-            padding: clamp(6px, 1vh, 10px) clamp(10px, 1.5vw, 16px);
+            padding: 4px 10px;
             text-align: center;
-            font-size: clamp(0.75rem, 1.5vw, 1rem);
+            font-size: 0.78rem;
             color: var(--hud-cyan);
             font-weight: bold;
             letter-spacing: 0.8px;
@@ -92,12 +95,13 @@
             border: 1px solid var(--hud-cyan);
             color: var(--hud-cyan);
             border-radius: 14px;
-            padding: clamp(6px, 1vh, 10px) clamp(7px, 1.1vw, 12px);
+            padding: 4px 8px;
             font-size: clamp(0.68rem, 1.2vw, 0.82rem);
             font-weight: bold;
             cursor: pointer;
             white-space: nowrap;
-            flex-shrink: 0;
+            flex: 0 0 auto;
+            order: 0;
             transition: all 0.2s;
         }
         .proj-btn:hover { background: rgba(0, 243, 255, 0.3); color: #fff; }
@@ -125,20 +129,24 @@
             100% { box-shadow: 0 0 0 0px rgba(0, 243, 255, 0); }
         }
 
-        /* 待機ダッシュボード */
+        /* 待機ダッシュボード（常に横並び2カラム固定） */
         .start-dashboard {
             flex: 1;
             min-width: 0;
             min-height: 0;
             display: grid;
-            grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.6fr) minmax(0, 1.1fr);
-            gap: clamp(10px, 2vw, 24px);
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            grid-template-rows: minmax(0, 1fr);
+            gap: 8px;
             align-items: stretch;
             overflow: hidden;
         }
+        .start-dashboard > div:nth-child(2) { display: none; }
         .time-widget {
             display: flex;
             flex-direction: column;
+            align-items: center;
+            text-align: center;
             justify-content: center;
             padding: 4px;
             min-width: 0;
@@ -156,21 +164,22 @@
             white-space: nowrap;
         }
         #digitalClockMain {
-            font-size: clamp(3rem, 9vw, 8.2rem);
+            font-size: clamp(2.6rem, 9vw, 4.4rem);
             letter-spacing: 2px;
         }
         #digitalClockSec {
-            font-size: clamp(1.4rem, 4vw, 3.6rem);
+            font-size: clamp(1.3rem, 4.5vw, 2.1rem);
             color: var(--hud-cyan);
             margin-left: 6px;
         }
         .date-weather-row {
             display: flex;
             align-items: center;
+            justify-content: center;
             flex-wrap: wrap;
             gap: clamp(8px, 1.5vw, 18px);
-            margin-top: clamp(8px, 1.8vh, 18px);
-            font-size: clamp(0.95rem, 1.9vw, 1.65rem);
+            margin-top: 6px;
+            font-size: 0.9rem;
             font-weight: 600;
             color: #d8e6f0;
             letter-spacing: 0.5px;
@@ -183,7 +192,7 @@
         .hud-column {
             display: flex;
             flex-direction: column;
-            gap: clamp(6px, 1.2vmin, 12px);
+            gap: 6px;
             width: 100%;
             min-width: 0;
             min-height: 0;
@@ -194,7 +203,8 @@
             min-height: 0;
             display: flex;
             flex-direction: column;
-            justify-content: center;
+            justify-content: flex-start;
+            padding: 6px 10px;
             overflow: hidden;
         }
 
@@ -203,7 +213,7 @@
             border: 1px solid var(--hud-border);
             border-left: 5px solid var(--hud-cyan);
             border-radius: 12px;
-            padding: clamp(8px, 1.5vmin, 18px) clamp(10px, 1.8vmin, 20px);
+            padding: 5px 10px;
             width: 100%;
             min-width: 0;
             overflow: hidden;
@@ -223,24 +233,24 @@
         }
 
         .hud-title {
-            font-size: clamp(0.68rem, 1.1vw, 0.88rem);
+            font-size: 0.68rem;
             color: #88a0b0;
             text-transform: uppercase;
             letter-spacing: 0.8px;
-            margin-bottom: 4px;
+            margin-bottom: 2px;
             display: flex;
             justify-content: space-between;
             align-items: center;
             flex-shrink: 0;
         }
         .hud-val {
-            font-size: clamp(0.95rem, 1.8vw, 1.5rem);
+            font-size: 0.9rem;
             font-weight: 600;
             color: #fff;
             line-height: 1.3;
             word-break: break-word;
             display: -webkit-box;
-            -webkit-line-clamp: 3;
+            -webkit-line-clamp: 2;
             -webkit-box-orient: vertical;
             overflow: hidden;
         }
@@ -284,13 +294,7 @@
         }
 
         .hud-tags {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 5px;
-            margin-top: 6px;
-            max-height: 2.2em;
-            overflow: hidden;
-            flex-shrink: 0;
+            display: none;
         }
         .hud-tag {
             font-size: clamp(0.68rem, 1.1vw, 0.84rem);
@@ -314,31 +318,39 @@
             min-width: 0;
             min-height: 0;
             display: grid;
-            grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
-            gap: clamp(8px, 1.4vmin, 14px);
+            grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+            grid-template-rows: minmax(0, 1fr);
+            gap: 6px;
             align-items: stretch;
             overflow: hidden;
+        }
+        .nav-dashboard > .hud-column:first-child { gap: 4px; }
+        .nav-dashboard > .hud-column:last-child {
+            flex-direction: column;
+            gap: 4px;
         }
         .nav-dashboard .hud-column:last-child .hud-card {
             flex: 1;
             min-height: 0;
             display: flex;
             flex-direction: column;
-            justify-content: center;
+            justify-content: flex-start;
             overflow: hidden;
         }
+        .nav-dashboard .hud-title { margin-bottom: 2px; font-size: 0.65rem; }
         .nav-banner {
             background: linear-gradient(135deg, #005c42, #00875a);
             border-radius: 10px;
-            padding: clamp(6px, 1.1vh, 12px) clamp(10px, 1.4vw, 16px);
+            padding: 4px 10px;
             display: flex;
             align-items: center;
             gap: 10px;
             box-shadow: 0 4px 12px rgba(0, 243, 255, 0.25);
             border: 1px solid var(--hud-cyan);
-            min-height: 44px;
+            min-height: 32px;
             flex-shrink: 0;
         }
+        .nav-banner .hud-title { display: none; }
         .nav-arrow-icon {
             font-size: clamp(1.3rem, 2.4vw, 2rem);
             font-weight: bold;
@@ -364,7 +376,7 @@
         .hud-input-group {
             display: flex;
             gap: 6px;
-            margin-top: 6px;
+            margin-top: 4px;
             flex-shrink: 0;
         }
         .hud-input-group input {
@@ -373,17 +385,17 @@
             background: #000;
             border: 1px solid var(--hud-border);
             color: #fff;
-            padding: 5px 8px;
+            padding: 3px 7px;
             border-radius: 6px;
-            font-size: clamp(0.76rem, 1.2vw, 0.9rem);
+            font-size: 0.75rem;
         }
         .hud-input-group button {
             background: var(--hud-cyan);
             color: #000;
             border: none;
-            padding: 5px 10px;
+            padding: 3px 7px;
             border-radius: 6px;
-            font-size: clamp(0.76rem, 1.2vw, 0.88rem);
+            font-size: 0.75rem;
             font-weight: bold;
             cursor: pointer;
             white-space: nowrap;
@@ -392,9 +404,9 @@
 
         /* AR誘導ビュー（3D立体矢印 ＋ 2Dミニマップ並列表示） */
         .ar-nav-stage {
-            flex: 1;
+            flex: 1 1 120px;
             min-width: 0;
-            min-height: 50px;
+            min-height: 120px;
             display: grid;
             grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
             gap: clamp(6px, 1vmin, 10px);
@@ -531,7 +543,7 @@
             width: 100%;
             height: 100%;
             min-width: 0;
-            min-height: 45px;
+            min-height: 120px;
             border-radius: 12px;
             border: 1px solid var(--hud-cyan);
             overflow: hidden;
@@ -540,6 +552,7 @@
         #map {
             width: 100%;
             height: 100%;
+            min-height: 120px;
             background: #f5f3ed;
         }
         .map-aerial-btn {
@@ -658,112 +671,27 @@
 
         .hide-mode { display: none !important; }
 
-        /* スマホ縦画面・狭幅画面（幅860px以下）：上下2段構成で横はみ出しゼロ */
-        @media (max-width: 860px) {
-            .hud-top-wrapper {
-                flex-wrap: wrap;
+        /* =========================================================================
+           強制横画面ロック（iPhone縦持ち時は画面全体を90度回転させて横画面固定）
+           ========================================================================= */
+        @media screen and (orientation: portrait) {
+            html, body {
+                width: 100dvh !important;
+                height: 100vw !important;
+                max-height: 100vw !important;
             }
-            .hud-top-bar {
-                flex-basis: 100%;
-                order: 1;
+            body {
+                position: fixed !important;
+                top: 0;
+                left: 100vw;
+                transform-origin: top left !important;
+                transform: rotate(90deg) !important;
+                padding: 4px !important;
             }
-            .proj-btn {
-                flex: 1;
-                order: 2;
-                text-align: center;
-                padding: 5px 4px;
-            }
-
-            .start-dashboard {
-                grid-template-columns: minmax(0, 1fr);
-                grid-template-rows: auto minmax(0, 1fr);
-                gap: 8px;
-            }
-            .start-dashboard > div:nth-child(2) { display: none; }
-            .time-widget {
-                align-items: center;
-                text-align: center;
-                padding: 2px 0;
-            }
-            #digitalClockMain { font-size: clamp(2.8rem, 15vw, 4.8rem); }
-            #digitalClockSec { font-size: clamp(1.4rem, 7.5vw, 2.4rem); }
-            .date-weather-row { margin-top: 4px; justify-content: center; }
-
-            .nav-dashboard {
-                grid-template-columns: minmax(0, 1fr);
-                grid-template-rows: minmax(0, 1.35fr) minmax(0, 0.65fr);
-                gap: 8px;
-            }
-            .nav-dashboard > .hud-column:last-child {
-                flex-direction: row;
-            }
-        }
-
-        /* 縦幅が非常に低い画面（iPhone横向き・高さ560px以下）用のレイアウト */
-        @media (max-height: 560px) {
-            body { padding: 4px; }
-            .hud-container { gap: 4px; }
-            .hud-top-wrapper { flex-wrap: nowrap; }
-            .hud-top-bar { flex-basis: auto; order: 0; padding: 4px 10px; font-size: 0.78rem; }
-            .proj-btn { flex: 0 0 auto; order: 0; padding: 4px 8px; }
-
-            /* 待機画面（一番最初の画面）も横並び2カラムにしてカードがつぶれるのを防ぐ */
-            .start-dashboard {
-                grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-                grid-template-rows: minmax(0, 1fr);
-                gap: 8px;
-            }
-            .start-dashboard > div:nth-child(2) { display: none; }
-            .start-dashboard .time-widget {
-                align-items: center;
-                text-align: center;
-                justify-content: center;
-            }
-            #digitalClockMain { font-size: clamp(2.6rem, 9vw, 4.4rem); }
-            #digitalClockSec { font-size: clamp(1.3rem, 4.5vw, 2.1rem); }
-            .date-weather-row { margin-top: 6px; font-size: 0.9rem; justify-content: center; }
-            .start-dashboard .hud-column { gap: 6px; }
-            .start-dashboard .hud-card {
-                padding: 6px 10px;
-                justify-content: flex-start;
-            }
-            .start-dashboard .hud-title { margin-bottom: 2px; font-size: 0.68rem; }
-
-            /* ナビ画面 */
-            .nav-dashboard {
-                grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
-                grid-template-rows: minmax(0, 1fr);
-                gap: 6px;
-            }
-            .nav-dashboard > .hud-column:first-child { gap: 4px; }
-            .nav-dashboard > .hud-column:last-child {
-                flex-direction: column;
-                gap: 4px;
-            }
-            .nav-banner {
-                min-height: 32px;
-                padding: 4px 10px;
-            }
-            .nav-banner .hud-title { display: none; }
-            .nav-dashboard .hud-card {
-                padding: 5px 10px;
-                justify-content: flex-start;
-            }
-            .nav-dashboard .hud-title { margin-bottom: 2px; font-size: 0.65rem; }
-            .hud-val { font-size: 0.9rem; -webkit-line-clamp: 2; }
-            .hud-input-group { margin-top: 4px; }
-            .hud-input-group input, .hud-input-group button { padding: 3px 7px; font-size: 0.75rem; }
-            .hud-tags { display: none; }
-
-            /* マップとAR矢印が潰れて消えるのを防ぐ */
-            .ar-nav-stage {
-                min-height: 120px;
-                flex: 1 1 120px;
-            }
-            .map-wrapper, #map {
-                min-height: 120px;
-                height: 100%;
-            }
+            /* 鏡像反転モードと90度回転の両立 */
+            body.mirror-x { transform: rotate(90deg) scaleX(-1) !important; }
+            body.mirror-y { transform: rotate(90deg) scaleY(-1) !important; }
+            body.mirror-xy { transform: rotate(90deg) scale(-1, -1) !important; }
         }
     </style>
 </head>
@@ -1311,7 +1239,8 @@
             heading = (360 - event.alpha) % 360;
         }
         if (heading !== null && !isNaN(heading)) {
-            deviceHeading = heading;
+            const isPortraitForced = window.matchMedia("(orientation: portrait)").matches;
+            deviceHeading = isPortraitForced ? (heading + 90) % 360 : heading;
             updateArArrowDisplay();
         }
     }
