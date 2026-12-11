@@ -684,11 +684,49 @@
             }
         }
 
-        /* 縦幅が非常に低い画面（高さ560px以下）用の超コンパクトモード */
+        /* 縦幅が非常に低い画面（iPhone横向き・高さ560px以下）用のレイアウト */
         @media (max-height: 560px) {
+            body { padding: 4px; }
+            .hud-container { gap: 4px; }
+            .hud-top-wrapper { flex-wrap: nowrap; }
+            .hud-top-bar { flex-basis: auto; order: 0; padding: 4px 10px; font-size: 0.78rem; }
+            .proj-btn { flex: 0 0 auto; order: 0; padding: 4px 8px; }
+
+            .nav-dashboard {
+                grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+                grid-template-rows: minmax(0, 1fr);
+                gap: 6px;
+            }
+            .nav-dashboard > .hud-column:first-child {
+                gap: 4px;
+            }
+            .nav-dashboard > .hud-column:last-child {
+                flex-direction: column;
+                gap: 4px;
+            }
+            .nav-banner {
+                min-height: 32px;
+                padding: 4px 10px;
+            }
             .nav-banner .hud-title { display: none; }
-            .hud-val { -webkit-line-clamp: 2; }
+            .nav-dashboard .hud-card {
+                padding: 5px 10px;
+            }
+            .nav-dashboard .hud-title { margin-bottom: 2px; font-size: 0.65rem; }
+            .hud-val { font-size: 0.9rem; -webkit-line-clamp: 2; }
+            .hud-input-group { margin-top: 4px; }
+            .hud-input-group input, .hud-input-group button { padding: 3px 7px; font-size: 0.75rem; }
             .hud-tags { display: none; }
+
+            /* マップとAR矢印が潰れて消えるのを防ぐ */
+            .ar-nav-stage {
+                min-height: 120px;
+                flex: 1 1 120px;
+            }
+            .map-wrapper, #map {
+                min-height: 120px;
+                height: 100%;
+            }
         }
     </style>
 </head>
@@ -1545,8 +1583,21 @@
         applyAerialPhotoState();
     });
 
+    function refreshMapSize() {
+        if (map && isNavActive) {
+            map.resize();
+            if (currentLat !== null && currentLon !== null) {
+                map.jumpTo({ center: [currentLon, currentLat] });
+            }
+        }
+    }
     window.addEventListener('resize', () => {
-        if (map && isNavActive) map.resize();
+        refreshMapSize();
+        setTimeout(refreshMapSize, 250);
+    });
+    window.addEventListener('orientationchange', () => {
+        setTimeout(refreshMapSize, 150);
+        setTimeout(refreshMapSize, 400);
     });
 
     function calculateBearing(lat1, lon1, lat2, lon2) {
