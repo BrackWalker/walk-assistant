@@ -692,14 +692,35 @@
             .hud-top-bar { flex-basis: auto; order: 0; padding: 4px 10px; font-size: 0.78rem; }
             .proj-btn { flex: 0 0 auto; order: 0; padding: 4px 8px; }
 
+            /* 待機画面（一番最初の画面）も横並び2カラムにしてカードがつぶれるのを防ぐ */
+            .start-dashboard {
+                grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+                grid-template-rows: minmax(0, 1fr);
+                gap: 8px;
+            }
+            .start-dashboard > div:nth-child(2) { display: none; }
+            .start-dashboard .time-widget {
+                align-items: center;
+                text-align: center;
+                justify-content: center;
+            }
+            #digitalClockMain { font-size: clamp(2.6rem, 9vw, 4.4rem); }
+            #digitalClockSec { font-size: clamp(1.3rem, 4.5vw, 2.1rem); }
+            .date-weather-row { margin-top: 6px; font-size: 0.9rem; justify-content: center; }
+            .start-dashboard .hud-column { gap: 6px; }
+            .start-dashboard .hud-card {
+                padding: 6px 10px;
+                justify-content: space-between;
+            }
+            .start-dashboard .hud-title { margin-bottom: 2px; font-size: 0.68rem; }
+
+            /* ナビ画面 */
             .nav-dashboard {
                 grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
                 grid-template-rows: minmax(0, 1fr);
                 gap: 6px;
             }
-            .nav-dashboard > .hud-column:first-child {
-                gap: 4px;
-            }
+            .nav-dashboard > .hud-column:first-child { gap: 4px; }
             .nav-dashboard > .hud-column:last-child {
                 flex-direction: column;
                 gap: 4px;
@@ -709,9 +730,7 @@
                 padding: 4px 10px;
             }
             .nav-banner .hud-title { display: none; }
-            .nav-dashboard .hud-card {
-                padding: 5px 10px;
-            }
+            .nav-dashboard .hud-card { padding: 5px 10px; }
             .nav-dashboard .hud-title { margin-bottom: 2px; font-size: 0.65rem; }
             .hud-val { font-size: 0.9rem; -webkit-line-clamp: 2; }
             .hud-input-group { margin-top: 4px; }
