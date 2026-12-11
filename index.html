@@ -218,6 +218,10 @@
             border-left-color: var(--hud-green);
         }
 
+        #startTransCard, #navTransCard {
+            justify-content: flex-start;
+        }
+
         .hud-title {
             font-size: clamp(0.68rem, 1.1vw, 0.88rem);
             color: #88a0b0;
@@ -243,6 +247,17 @@
         .hud-val.danger {
             color: var(--hud-red);
             text-shadow: 0 0 10px rgba(255, 42, 109, 0.8);
+        }
+
+        /* 翻訳結果は行数制限を解除し、長文でも枠内でスクロールして全文読めるようにする */
+        #startTransMsg, #navTransMsg {
+            display: block;
+            -webkit-line-clamp: unset;
+            overflow-y: auto;
+            flex: 1;
+            min-height: 0;
+            font-size: clamp(0.85rem, 1.45vw, 1.15rem);
+            line-height: 1.35;
         }
 
         /* 接近度プログレスゲージ */
@@ -710,7 +725,7 @@
             .start-dashboard .hud-column { gap: 6px; }
             .start-dashboard .hud-card {
                 padding: 6px 10px;
-                justify-content: space-between;
+                justify-content: flex-start;
             }
             .start-dashboard .hud-title { margin-bottom: 2px; font-size: 0.68rem; }
 
@@ -730,7 +745,10 @@
                 padding: 4px 10px;
             }
             .nav-banner .hud-title { display: none; }
-            .nav-dashboard .hud-card { padding: 5px 10px; }
+            .nav-dashboard .hud-card {
+                padding: 5px 10px;
+                justify-content: flex-start;
+            }
             .nav-dashboard .hud-title { margin-bottom: 2px; font-size: 0.65rem; }
             .hud-val { font-size: 0.9rem; -webkit-line-clamp: 2; }
             .hud-input-group { margin-top: 4px; }
