@@ -671,6 +671,35 @@
 
         .hide-mode { display: none !important; }
 
+        /* 初回音声ロック解除用スタートオーバーレイ */
+        .start-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            background: rgba(5, 10, 18, 0.94);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 16px;
+            cursor: pointer;
+        }
+        .start-overlay-btn {
+            background: rgba(0, 243, 255, 0.16);
+            border: 2px solid var(--hud-cyan);
+            color: var(--hud-cyan);
+            font-size: 1.4rem;
+            font-weight: bold;
+            padding: 20px 36px;
+            border-radius: 20px;
+            box-shadow: 0 0 24px rgba(0, 243, 255, 0.45);
+            letter-spacing: 1px;
+        }
+        .start-overlay-sub {
+            color: #9bb3c4;
+            font-size: 0.85rem;
+        }
+
         /* =========================================================================
            強制横画面ロック（iPhone縦持ち時は画面全体を270度回転させて横画面固定）
            ========================================================================= */
@@ -696,6 +725,11 @@
     </style>
 </head>
 <body>
+
+<div class="start-overlay" id="startOverlay" onclick="startAppWithUserGesture()">
+    <div class="start-overlay-btn">▶ 画面をタップして開始</div>
+    <div class="start-overlay-sub">音声案内・接近警報・マイクを有効化します</div>
+</div>
 
 <div class="hud-container">
     <div class="hud-top-wrapper">
@@ -836,7 +870,7 @@
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
 
     /* =========================================================================
-       iPhone Safari 音声出力・マイク競合対策（起動直後アンロック＋音声入力時自動解除）
+       iPhone Safari 音声出力・マイク競合対策（初回1タップ解除 ＋ 自動復旧）
        ========================================================================= */
     let jaVoice = null;
     let isSpeechUnlocked = false;
@@ -871,6 +905,27 @@
                 window.speechSynthesis.speak(dummy);
             }
         }
+        if (isCameraReadyForMic && !isRecognizing && !isSpeaking) {
+            startSpeechRecognition();
+        }
+    }
+
+    async function startAppWithUserGesture() {
+        const overlay = document.getElementById('startOverlay');
+        if (overlay) overlay.style.display = 'none';
+
+        ensureAudioContext();
+        loadJapaneseVoice();
+        isSpeechUnlocked = true;
+
+        // ユーザー操作の直後なので確実に声が出る
+        speakText("起動しました。ご用件をどうぞ。");
+
+        // 画面スリープ防止（対応ブラウザのみ）
+        if ('wakeLock' in navigator) {
+            try { await navigator.wakeLock.request('screen'); } catch (e) {}
+        }
+
         if (isCameraReadyForMic && !isRecognizing && !isSpeaking) {
             startSpeechRecognition();
         }
@@ -2070,15 +2125,13 @@
         return stream;
     }
 
-    // ① カメラ起動完了後に時間差で音声認識と初期アナウンスを自動起動
+    // ① カメラ起動完了後に時間差で音声認識を自動起動
     startCameraStream()
         .then(() => {
             initLocalObjectDetector();
             setTimeout(() => {
                 isCameraReadyForMic = true;
                 startSpeechRecognition();
-                // 起動直後に音声出力のロック解除を試みる
-                unlockIosAudioAndSpeech(true);
             }, 800);
         })
         .catch((err) => {
@@ -2087,7 +2140,6 @@
             setTimeout(() => {
                 isCameraReadyForMic = true;
                 startSpeechRecognition();
-                unlockIosAudioAndSpeech(true);
             }, 800);
         });
 
