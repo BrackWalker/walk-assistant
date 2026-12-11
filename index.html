@@ -1316,6 +1316,7 @@
 
     const SNAP_M = 25;
     const LOOKAHEAD_M = 20;
+    const ARRIVAL_THRESHOLD_M = 15; // 目的地到着判定の距離しきい値（メートル）
 
     function handleOrientation(event) {
         let heading = null;
@@ -1542,6 +1543,15 @@
         document.getElementById('navDashboard').classList.add('hide-mode');
         document.getElementById('manualDest').value = "";
         document.getElementById('micStatus').innerText = "「Hey, Beki」または「なんて書いている？」とお話しください";
+    }
+
+    /* 目的地到着時のAR HUD案内自動終了処理 */
+    function handleDestinationArrived(customSpeechMsg) {
+        if (!isNavActive || !isConfirmed) return;
+        const arrivedName = currentDestination || "目的地";
+        exitNavigation();
+        const msg = customSpeechMsg || `${arrivedName} の周辺に到着しました。案内を終了します。`;
+        speakText(msg);
     }
 
     function setNavMode(active) {
@@ -1800,6 +1810,13 @@
 
         if (destLat && destLon) {
             currentDestLat = destLat; currentDestLon = destLon;
+
+            // ルート確定済みで目的地から一定距離以内に近づいたら到着として自動終了
+            if (isConfirmed && distMeters(lat, lon, currentDestLat, currentDestLon) <= ARRIVAL_THRESHOLD_M) {
+                handleDestinationArrived();
+                return;
+            }
+
             if (!destMarker) {
                 destMarker = new maplibregl.Marker({ color: '#EA4335' }).setLngLat([currentDestLon, currentDestLat]).addTo(map);
             } else {
@@ -2679,6 +2696,19 @@
         }
 
         if (isNavActive) {
+            // サーバー側から到着フラグまたは「到着」メッセージが来た場合もAR HUD案内を自動終了
+            if (
+                isConfirmed &&
+                (
+                    data.arrived === true ||
+                    (data.speech_msg && data.speech_msg.includes("到着")) ||
+                    (data.nav_msg && data.nav_msg.includes("到着"))
+                )
+            ) {
+                handleDestinationArrived(data.speech_msg || data.nav_msg);
+                return;
+            }
+
             const destElement = document.getElementById('destDisplay');
             if (data.parsed_keyword) {
                 destElement.innerText = data.parsed_keyword;
