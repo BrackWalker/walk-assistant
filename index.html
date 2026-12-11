@@ -672,7 +672,7 @@
         .hide-mode { display: none !important; }
 
         /* =========================================================================
-           強制横画面ロック（iPhone縦持ち時は画面全体を90度回転させて横画面固定）
+           強制横画面ロック（iPhone縦持ち時は画面全体を270度回転させて横画面固定）
            ========================================================================= */
         @media screen and (orientation: portrait) {
             html, body {
@@ -682,16 +682,16 @@
             }
             body {
                 position: fixed !important;
-                top: 0;
-                left: 100vw;
+                top: 100dvh;
+                left: 0;
                 transform-origin: top left !important;
-                transform: rotate(90deg) !important;
+                transform: rotate(270deg) !important;
                 padding: 4px !important;
             }
-            /* 鏡像反転モードと90度回転の両立 */
-            body.mirror-x { transform: rotate(90deg) scaleX(-1) !important; }
-            body.mirror-y { transform: rotate(90deg) scaleY(-1) !important; }
-            body.mirror-xy { transform: rotate(90deg) scale(-1, -1) !important; }
+            /* 鏡像反転モードと270度回転の両立 */
+            body.mirror-x { transform: rotate(270deg) scaleX(-1) !important; }
+            body.mirror-y { transform: rotate(270deg) scaleY(-1) !important; }
+            body.mirror-xy { transform: rotate(270deg) scale(-1, -1) !important; }
         }
     </style>
 </head>
@@ -1240,7 +1240,7 @@
         }
         if (heading !== null && !isNaN(heading)) {
             const isPortraitForced = window.matchMedia("(orientation: portrait)").matches;
-            deviceHeading = isPortraitForced ? (heading + 90) % 360 : heading;
+            deviceHeading = isPortraitForced ? (heading + 270) % 360 : heading;
             updateArArrowDisplay();
         }
     }
