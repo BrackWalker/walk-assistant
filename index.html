@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>歩行支援AI - AR Combiner HUD</title>
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="mobile-web-app-capable" content="yes">
     
     <link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
     <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
@@ -59,7 +62,7 @@
         }
         #video, #canvas, #flowCanvas { display: none; }
 
-        /* トップバー（音声ステータス ＋ 警報音・正面補正・投影ボタン） */
+        /* トップバー（音声ステータス ＋ 警報音・正面補正・投影・全画面ボタン） */
         .hud-top-wrapper {
             display: flex;
             align-items: center;
@@ -697,6 +700,7 @@
         <button class="proj-btn alarm-on" id="alarmToggleBtn" onclick="toggleProximityAlarm()" title="接近警報音（ピピピピ）のON/OFF">警報音: ON</button>
         <button class="proj-btn calib-btn" onclick="recalibrateHeading()" title="今向いている方向を正面（0°）としてリセット">正面補正</button>
         <button class="proj-btn" id="mirrorToggleBtn" onclick="cycleMirrorMode()" title="アクリル板投影用の鏡像反転を切り替え">投影: 通常</button>
+        <button class="proj-btn" id="fullscreenToggleBtn" onclick="toggleFullscreenMode()" title="ブラウザのタブやアドレスバーを隠して全画面表示">全画面</button>
     </div>
 
     <div class="start-dashboard" id="startDashboard">
@@ -2568,6 +2572,38 @@
             window.speechSynthesis.speak(utterance);
         }, 50);
     }
+
+    /* =========================================================================
+       ブラウザのタブ・アドレスバーを隠す全画面（Fullscreen API）切り替え
+       ========================================================================= */
+    function toggleFullscreenMode() {
+        const docEl = document.documentElement;
+        const isFull = document.fullscreenElement || document.webkitFullscreenElement;
+
+        if (!isFull) {
+            if (docEl.requestFullscreen) {
+                docEl.requestFullscreen().catch(() => {});
+            } else if (docEl.webkitRequestFullscreen) {
+                docEl.webkitRequestFullscreen();
+            }
+        } else {
+            if (document.exitFullscreen) {
+                document.exitFullscreen().catch(() => {});
+            } else if (document.webkitExitFullscreen) {
+                document.webkitExitFullscreen();
+            }
+        }
+    }
+
+    function updateFullscreenBtnLabel() {
+        const btn = document.getElementById('fullscreenToggleBtn');
+        if (!btn) return;
+        const isFull = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        btn.innerText = isFull ? "全画面: ON" : "全画面";
+    }
+
+    document.addEventListener('fullscreenchange', updateFullscreenBtnLabel);
+    document.addEventListener('webkitfullscreenchange', updateFullscreenBtnLabel);
 </script>
 </body>
 </html>
