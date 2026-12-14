@@ -73,6 +73,7 @@ REROUTE_DISTANCE_M = 30.0
 RESEARCH_SHIFT_DISTANCE_M = 100.0
 MAX_VARIANTS = 5
 KANA_ONLY_RE = re.compile(r"^[ぁ-ゖァ-ヺー]+$")
+SPACE_RE = re.compile(r"[\s\u3000]+")
 
 try:
     from detector_module import detect_objects
@@ -95,6 +96,12 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("server")
 
 app = FastAPI()
+
+
+def strip_spaces(text: str) -> str:
+    if not isinstance(text, str):
+        return ""
+    return SPACE_RE.sub("", text).strip()
 
 
 def synthesize_speech_mp3_b64(text: str) -> str | None:
@@ -180,7 +187,7 @@ def clean_noise_strictly(raw_text: str) -> str:
         text = re.sub(r"^[にへとをがの\s,，、.]+", "", text)
         text = re.sub(r"[にへとをがの\s,，、.]+$", "", text)
 
-    return text.strip()
+    return strip_spaces(text)
 
 
 def katakana_to_hiragana(text: str) -> str:
@@ -224,7 +231,7 @@ def to_hiragana_generic(text: str) -> str:
 
 
 def reading_of(text: str) -> str:
-    compact = re.sub(r"[\s ・]", "", text or "")
+    compact = re.sub(r"[\s\u3000・]", "", text or "")
     if not compact:
         return ""
     if KANA_ONLY_RE.match(compact):
@@ -237,7 +244,7 @@ def build_query_variants(keyword: str, alternatives=None) -> list:
     for t in [keyword] + list(alternatives or []):
         if not isinstance(t, str):
             continue
-        c = clean_noise_strictly(t) or t.strip()
+        c = clean_noise_strictly(t) or strip_spaces(t)
         if c and c not in variants:
             variants.append(c)
     return variants[:MAX_VARIANTS]
@@ -351,7 +358,7 @@ def score_candidate(item, readings, hit_variants, cur_lat, cur_lon, is_abstract,
         name_reads.add(reading_of(name_no_paren))
     yomi = item.get("yomi")
     if yomi:
-        name_reads.add(katakana_to_hiragana(re.sub(r"[\s ・]", "", str(yomi))))
+        name_reads.add(katakana_to_hiragana(re.sub(r"[\s\u3000・]", "", str(yomi))))
     name_reads = [n for n in name_reads if n]
 
     best = 99.0
@@ -410,11 +417,16 @@ def search_destination_via_yahoo(keyword: str, lat: float, lon: float,
                 features = res.json().get("Feature", [])
                 results = []
                 for item in features:
-                    name = item.get("Name", "")
+                    name = (item.get("Name") or "").strip()
                     coords_str = item.get("Geometry", {}).get("Coordinates", "")
                     if name and coords_str:
                         parts = coords_str.split(",")
                         if len(parts) < 2:
+                            continue
+                        try:
+                            item_lat = float(parts[1])
+                            item_lon = float(parts[0])
+                        except (ValueError, TypeError):
                             continue
                         prop = item.get("Property") if isinstance(item.get("Property"), dict) else {}
                         yomi = prop.get("Yomi", "")
@@ -422,8 +434,8 @@ def search_destination_via_yahoo(keyword: str, lat: float, lon: float,
                         genre_str = " ".join(g.get("Name", "") for g in genres if isinstance(g, dict))
                         results.append({
                             "name": name,
-                            "lat": float(parts[1]),
-                            "lon": float(parts[0]),
+                            "lat": item_lat,
+                            "lon": item_lon,
                             "yomi": yomi,
                             "genre": genre_str,
                             "gc_matched": gc_used
@@ -494,11 +506,13 @@ def search_destination_via_yahoo(keyword: str, lat: float, lon: float,
 def pick_target_candidate(candidates, dest_name):
     if not candidates:
         return None
+    norm_dest = strip_spaces(dest_name)
     for c in candidates:
-        if c['name'] == dest_name:
+        if c['name'] == dest_name or strip_spaces(c['name']) == norm_dest:
             return c
     for c in candidates:
-        if dest_name and (dest_name in c['name'] or c['name'] in dest_name):
+        cname = strip_spaces(c['name'])
+        if norm_dest and (norm_dest in cname or cname in norm_dest):
             return c
     return candidates[0]
 
@@ -635,12 +649,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     break
                 continue
 
-            raw_incoming_dest = data.get("destination", "")
-            if isinstance(raw_incoming_dest, str):
-                raw_incoming_dest = raw_incoming_dest.strip()
-            else:
-                raw_incoming_dest = ""
-
+            raw_incoming_dest = strip_spaces(data.get("destination", ""))
             is_confirmed = bool(data.get("is_confirmed", False))
             reset_flag = bool(data.get("reset", False))
             ask_details = bool(data.get("ask_details", False))
@@ -648,7 +657,10 @@ async def websocket_endpoint(websocket: WebSocket):
 
             raw_alts = data.get("alternatives", [])
             if isinstance(raw_alts, list):
-                alternatives = [a.strip() for a in raw_alts if isinstance(a, str) and a.strip()][:MAX_VARIANTS]
+                alternatives = [
+                    strip_spaces(a) for a in raw_alts
+                    if isinstance(a, str) and strip_spaces(a)
+                ][:MAX_VARIANTS]
             else:
                 alternatives = []
 
@@ -706,33 +718,37 @@ async def websocket_endpoint(websocket: WebSocket):
                     last_search_lat, last_search_lon = lat, lon
                     nav_speak = True
 
+                    sel_lat = selected.get("lat") if isinstance(selected, dict) else None
+                    sel_lon = selected.get("lon") if isinstance(selected, dict) else None
+                    sel_name = strip_spaces(selected.get("name", "")) if isinstance(selected, dict) else ""
                     sel_ok = (
                         is_confirmed
-                        and isinstance(selected, dict)
-                        and selected.get("name") == raw_incoming_dest
-                        and isinstance(selected.get("lat"), (int, float))
-                        and isinstance(selected.get("lon"), (int, float))
+                        and isinstance(sel_lat, (int, float))
+                        and isinstance(sel_lon, (int, float))
+                        and (not sel_name or sel_name == raw_incoming_dest or raw_incoming_dest in sel_name)
                     )
                     reuse_cached = is_confirmed and any(
-                        c["name"] == raw_incoming_dest for c in cached_yahoo
+                        strip_spaces(c["name"]) == raw_incoming_dest for c in cached_yahoo
                     )
 
                     if sel_ok:
+                        final_sel_name = (selected.get("name") or raw_incoming_dest).strip()
                         cached_yahoo = [{
-                            "name": selected["name"],
-                            "lat": float(selected["lat"]),
-                            "lon": float(selected["lon"]),
+                            "name": final_sel_name,
+                            "lat": float(sel_lat),
+                            "lon": float(sel_lon),
                         }]
-                        current_destination = raw_incoming_dest
+                        current_destination = strip_spaces(final_sel_name)
                     elif reuse_cached:
-                        current_destination = raw_incoming_dest
+                        matched_c = next(c for c in cached_yahoo if strip_spaces(c["name"]) == raw_incoming_dest)
+                        current_destination = strip_spaces(matched_c["name"])
                     else:
                         last_is_abstract = is_abstract_search(raw_incoming_dest)
                         cached_yahoo, refined_keyword = await asyncio.to_thread(
                             search_destination_via_yahoo,
                             target_dest, lat, lon, last_is_abstract, alternatives
                         )
-                        current_destination = refined_keyword if refined_keyword else target_dest
+                        current_destination = strip_spaces(refined_keyword if refined_keyword else target_dest)
 
                     last_nav_lat, last_nav_lon = lat, lon
 
@@ -784,7 +800,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 candidates = cached_nav_res.get("candidates", [])
 
                 if is_confirmed and cached_nav_res.get("dest_name"):
-                    current_destination = cached_nav_res.get("dest_name")
+                    current_destination = strip_spaces(cached_nav_res.get("dest_name"))
 
             if not is_confirmed:
                 nav_msg = ""
