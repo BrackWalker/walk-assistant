@@ -402,7 +402,7 @@
             flex-shrink: 0;
         }
 
-        /* ナビマップステージ（左のAR枠を廃止し、全体をミニマップ化） */
+        /* ナビマップステージ（全体をミニマップ化） */
         .ar-nav-stage {
             flex: 1 1 120px;
             min-width: 0;
@@ -715,13 +715,15 @@
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
 
     /* =========================================================================
-       iPhone Safari 音声出力・マイク競合対策（初回1タップ解除 ＋ 自動復旧）
+       iPhone Safari 音声出力・マイク競合対策（初回1タップ解除 ＋ 候補読み上げ中割り込み対応）
        ========================================================================= */
     let jaVoice = null;
     let isSpeechUnlocked = false;
     let isCameraReadyForMic = false;
     let lastMicActivityTime = Date.now();
     let speakFallbackTimer = null;
+    let isSpeakingCandidateList = false;
+    let currentCandidateSpeechText = "";
 
     function loadJapaneseVoice() {
         if (!('speechSynthesis' in window)) return;
@@ -750,7 +752,7 @@
                 window.speechSynthesis.speak(dummy);
             }
         }
-        if (isCameraReadyForMic && !isRecognizing && !isSpeaking) {
+        if (isCameraReadyForMic && !isRecognizing && (!isSpeaking || isSpeakingCandidateList)) {
             startSpeechRecognition();
         }
     }
@@ -1193,6 +1195,12 @@
     });
 
     function stopSpeaking() {
+        if (speakFallbackTimer) {
+            clearTimeout(speakFallbackTimer);
+            speakFallbackTimer = null;
+        }
+        isSpeakingCandidateList = false;
+        currentCandidateSpeechText = "";
         if ('speechSynthesis' in window) {
             window.speechSynthesis.cancel();
             isSpeaking = false;
@@ -1569,7 +1577,8 @@
                 readText += `${c.id}番、${c.name}、およそ${c.distance_str}。`;
             });
             readText += "番号を教えてください。";
-            speakText(readText);
+            // 候補説明中はマイクを閉じずに割り込み選択（「2番」など）を受け付ける
+            speakText(readText, { allowBargeIn: true });
         }
     }
 
@@ -1786,7 +1795,6 @@
     const canvas = document.getElementById('canvas');
     const ctx = canvas.getContext('2d');
 
-    /* 2Dグリッド・ブロックマッチング＋サブピクセル補間（首振り追跡 ＋ 画面占有急接近検知） */
     const flowCanvas = document.getElementById('flowCanvas');
     const flowCtx = flowCanvas.getContext('2d', { willReadFrequently: true });
     const FLOW_W = 80;
@@ -2121,19 +2129,59 @@
     }
 
     const NUMBER_WORDS = {
-        1: ["1", "一", "いち"],
-        2: ["2", "二", "に"],
-        3: ["3", "三", "さん"],
-        4: ["4", "四", "よん", "し"]
+        1: ["1", "一", "いち", "一番", "いちばん", "1番", "1ばん"],
+        2: ["2", "二", "に", "二番", "にばん", "2番", "2ばん"],
+        3: ["3", "三", "さん", "三番", "さんばん", "3番", "3ばん"],
+        4: ["4", "四", "よん", "し", "四番", "よんばん", "4番", "4ばん"]
     };
+
     function parseCandidateNumber(normalizedText) {
-        const tail = "(?:です|で|にして|にする|をお願いします|お願いします|おねがいします|をお願い|お願い|おねがい)?";
+        if (!normalizedText) return 0;
+        const tail = "(?:です|で|にして|にする|をお願いします|お願いします|おねがいします|をお願い|お願い|おねがい|だ|よ|ね|を)?";
         for (const key of Object.keys(NUMBER_WORDS)) {
             for (const w of NUMBER_WORDS[key]) {
-                const banRequired = w.length === 1 && /^[ぁ-ん]$/.test(w);
-                const re = new RegExp(`^${w}${banRequired ? "(?:番|ばん)" : "(?:番|ばん)?"}${tail}$`);
+                const nw = normalizeWithMap(w).norm;
+                const banRequired = nw.length === 1 && /^[ぁ-ん]$/.test(nw);
+                const re = new RegExp(`^${nw}${banRequired ? "(?:番|ばん)" : "(?:番|ばん)?"}${tail}$`);
                 if (re.test(normalizedText)) return Number(key);
             }
+        }
+        return 0;
+    }
+
+    // 候補説明の音声がマイクに回り込んだ文字列を除去し、ユーザーの割り込み発話だけを取り出す
+    function stripCandidateSpeechEcho(rawText) {
+        let cleaned = rawText;
+        if (currentCandidateSpeechText) {
+            const chunks = currentCandidateSpeechText
+                .split(/[。、]+/)
+                .map(s => s.trim())
+                .filter(s => s.length >= 3);
+            for (const chunk of chunks) {
+                if (cleaned.includes(chunk)) {
+                    cleaned = cleaned.replace(chunk, " ").trim();
+                }
+            }
+        }
+        return cleaned;
+    }
+
+    function matchCandidateFromSpeech(rawText, lastResult) {
+        const texts = [rawText];
+        if (lastResult) {
+            for (let j = 0; j < lastResult.length; j++) {
+                const t = (lastResult[j].transcript || "").trim();
+                if (t && !texts.includes(t)) texts.push(t);
+            }
+        }
+        for (const t of texts) {
+            const userOnly = stripCandidateSpeechEcho(t);
+            if (!userOnly) continue;
+            const wake = findWakeWord(userOnly);
+            const targetStr = wake.found ? wake.cleaned : userOnly;
+            const norm = normalizeWithMap(targetStr).norm;
+            const id = parseCandidateNumber(norm);
+            if (id) return id;
         }
         return 0;
     }
@@ -2165,9 +2213,6 @@
         return null;
     }
 
-    /* =========================================================================
-       音声認識エンジン（1フレーズごとの自動再スタート＋無音ハング自動復旧）
-       ========================================================================= */
     let isRecognizing = false;
     let micRestartTimer = null;
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2213,6 +2258,23 @@
 
             if (lastSpokenText && rawText.includes(lastSpokenText)) {
                 rawText = rawText.replace(lastSpokenText, "").trim();
+            }
+
+            // 候補選択待ち（1番・2番などの説明中を含む）は途中結果（interim）でも即割り込み選択
+            if (currentCandidates.length > 0 && !isConfirmed) {
+                const quickId = matchCandidateFromSpeech(rawText, lastResult);
+                if (quickId) {
+                    const found = currentCandidates.find(c => c.id === quickId);
+                    if (found) {
+                        stopSpeaking();
+                        selectCandidate(found);
+                        return;
+                    }
+                }
+                // 候補読み上げ中にエコーだけを拾った場合はここで無視
+                if (isSpeakingCandidateList) {
+                    return;
+                }
             }
 
             const micStatusEl = document.getElementById('micStatus');
@@ -2277,7 +2339,7 @@
 
             if (!matchFound) {
                 if (currentCandidates.length > 0 && !isConfirmed) {
-                    const targetId = parseCandidateNumber(normalizedText);
+                    const targetId = matchCandidateFromSpeech(rawText, lastResult);
                     if (targetId) {
                         const found = currentCandidates.find(c => c.id === targetId);
                         if (found) {
@@ -2379,15 +2441,15 @@
                 document.getElementById('micStatus').innerText = "⚠️ マイクが許可されていません（HTTPS接続と権限を確認）";
                 return;
             }
-            if (!isSpeaking) {
-                scheduleMicRestart(350);
+            if (!isSpeaking || isSpeakingCandidateList) {
+                scheduleMicRestart(250);
             }
         };
 
         rec.onend = () => {
             isRecognizing = false;
-            if (!isSpeaking) {
-                scheduleMicRestart(180);
+            if (!isSpeaking || isSpeakingCandidateList) {
+                scheduleMicRestart(140);
             }
         };
 
@@ -2402,7 +2464,8 @@
     }
 
     function startSpeechRecognition() {
-        if (!SpeechRecognition || isRecognizing || isSpeaking || !isCameraReadyForMic) return;
+        if (!SpeechRecognition || isRecognizing || !isCameraReadyForMic) return;
+        if (isSpeaking && !isSpeakingCandidateList) return;
         try {
             if (!recognition) {
                 recognition = createRecognitionInstance();
@@ -2412,12 +2475,13 @@
         } catch (e) {
             isRecognizing = false;
             recognition = null;
-            scheduleMicRestart(500);
+            scheduleMicRestart(400);
         }
     }
 
     setInterval(() => {
-        if (!isCameraReadyForMic || isSpeaking) return;
+        if (!isCameraReadyForMic) return;
+        if (isSpeaking && !isSpeakingCandidateList) return;
         const idleMs = Date.now() - lastMicActivityTime;
         if (!isRecognizing || idleMs > 10000) {
             if (recognition) {
@@ -2517,17 +2581,21 @@
         }
     };
 
-    function speakText(text) {
+    function speakText(text, options = {}) {
         if (!('speechSynthesis' in window) || !text) return;
+        const allowBargeIn = Boolean(options.allowBargeIn);
         loadJapaneseVoice();
 
-        if (recognition && isRecognizing) {
+        if (!allowBargeIn && recognition && isRecognizing) {
             try { recognition.abort(); } catch (e) {}
             isRecognizing = false;
         }
 
         if (speakFallbackTimer) clearTimeout(speakFallbackTimer);
         window.speechSynthesis.cancel();
+
+        isSpeakingCandidateList = allowBargeIn;
+        currentCandidateSpeechText = allowBargeIn ? text : "";
 
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = 'ja-JP';
@@ -2540,14 +2608,19 @@
                 clearTimeout(speakFallbackTimer);
                 speakFallbackTimer = null;
             }
+            isSpeakingCandidateList = false;
+            currentCandidateSpeechText = "";
             if (isSpeaking) {
                 isSpeaking = false;
-                scheduleMicRestart(250);
+                scheduleMicRestart(200);
             }
         };
 
         utterance.onstart = () => {
             isSpeaking = true;
+            if (allowBargeIn && !isRecognizing) {
+                scheduleMicRestart(120);
+            }
             const maxMs = Math.max(3000, text.length * 180 + 2000);
             speakFallbackTimer = setTimeout(finishSpeaking, maxMs);
         };
