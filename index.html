@@ -580,37 +580,14 @@
             border-color: #fff;
         }
 
-        /* Googleマップ風 現在地マーカー */
+        /* 現在地マーカー（矢印なし・シンプルドット） */
         .user-marker {
-            width: 20px;
-            height: 20px;
+            width: 18px;
+            height: 18px;
             background: #4285F4;
             border: 3px solid #ffffff;
             border-radius: 50%;
             box-shadow: 0 0 10px rgba(66, 133, 244, 0.9), 0 2px 5px rgba(0, 0, 0, 0.45);
-            position: relative;
-        }
-        .user-marker::before {
-            content: "";
-            position: absolute;
-            top: -14px;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 28px;
-            height: 16px;
-            background: radial-gradient(ellipse at bottom, rgba(66, 133, 244, 0.65) 0%, rgba(66, 133, 244, 0) 75%);
-            clip-path: polygon(50% 100%, 0% 0%, 100% 0%);
-            pointer-events: none;
-        }
-        .user-marker::after {
-            content: "";
-            position: absolute;
-            top: -8px;
-            left: 50%;
-            transform: translateX(-50%);
-            border-left: 5px solid transparent;
-            border-right: 5px solid transparent;
-            border-bottom: 8px solid #1a73e8;
         }
 
         /* 候補カードリスト（2列グリッドで縦幅を節約） */
@@ -918,7 +895,6 @@
         loadJapaneseVoice();
         isSpeechUnlocked = true;
 
-        // iPhone Safari対策：setTimeoutを挟まず、タップの同期処理内で直接 speak() を呼ぶ
         if ('speechSynthesis' in window) {
             if (recognition && isRecognizing) {
                 try { recognition.abort(); } catch (e) {}
@@ -942,7 +918,6 @@
             window.speechSynthesis.speak(greeting);
         }
 
-        // 画面スリープ防止（対応ブラウザのみ）
         if ('wakeLock' in navigator) {
             try { await navigator.wakeLock.request('screen'); } catch (e) {}
         }
@@ -1092,7 +1067,6 @@
     };
 
     const VEHICLE_CLASSES = new Set(["bicycle", "car", "motorcycle", "bus", "truck"]);
-
     const classStreakMap = new Map();
     const CONFIDENCE_THRESHOLD = 0.48;
     const REQUIRED_STREAK = 2;
@@ -1316,7 +1290,7 @@
 
     const SNAP_M = 25;
     const LOOKAHEAD_M = 20;
-    const ARRIVAL_THRESHOLD_M = 15; // 目的地到着判定の距離しきい値（メートル）
+    const ARRIVAL_THRESHOLD_M = 15;
 
     function handleOrientation(event) {
         let heading = null;
@@ -1424,7 +1398,6 @@
     setInterval(updateDigitalClockAndDate, 1000);
     updateDigitalClockAndDate();
 
-    /* 現在地の都市名・気温をGPS座標から自動取得して表示 */
     async function updateLocalCityAndWeather(lat, lon) {
         const now = Date.now();
         if (
@@ -1545,7 +1518,6 @@
         document.getElementById('micStatus').innerText = "「Hey, Beki」または「なんて書いている？」とお話しください";
     }
 
-    /* 目的地到着時のAR HUD案内自動終了処理 */
     function handleDestinationArrived(customSpeechMsg) {
         if (!isNavActive || !isConfirmed) return;
         const arrivedName = currentDestination || "目的地";
@@ -1589,7 +1561,7 @@
         attributionControl: false
     });
     const el = document.createElement('div'); el.className = 'user-marker';
-    const userMarker = new maplibregl.Marker({ element: el, anchor: 'center', rotationAlignment: 'map' });
+    const userMarker = new maplibregl.Marker({ element: el, anchor: 'center' });
     let destMarker = null;
 
     function setupAerialOverlayLayer() {
@@ -1811,7 +1783,6 @@
         if (destLat && destLon) {
             currentDestLat = destLat; currentDestLon = destLon;
 
-            // ルート確定済みで目的地から一定距離以内に近づいたら到着として自動終了
             if (isConfirmed && distMeters(lat, lon, currentDestLat, currentDestLon) <= ARRIVAL_THRESHOLD_M) {
                 handleDestinationArrived();
                 return;
@@ -1893,7 +1864,6 @@
         lastBearing = smoothBearing;
 
         userMarker.setLngLat([viewLon, viewLat]);
-        userMarker.setRotation(smoothBearing);
 
         const mapHeight = document.getElementById('map').clientHeight || 200;
         const topPad = Math.min(80, Math.round(mapHeight * 0.35));
@@ -2003,7 +1973,6 @@
     const canvas = document.getElementById('canvas');
     const ctx = canvas.getContext('2d');
 
-    /* 2Dグリッド・ブロックマッチング＋サブピクセル補間（首振り追跡 ＋ 画面占有急接近検知） */
     const flowCanvas = document.getElementById('flowCanvas');
     const flowCtx = flowCanvas.getContext('2d', { willReadFrequently: true });
     const FLOW_W = 80;
@@ -2163,7 +2132,6 @@
         return stream;
     }
 
-    // ① カメラ起動完了後に時間差で音声認識を自動起動
     startCameraStream()
         .then(() => {
             initLocalObjectDetector();
@@ -2174,7 +2142,6 @@
         })
         .catch((err) => {
             console.warn(err);
-            // カメラが拒否された環境でも音声認識は起動させる
             setTimeout(() => {
                 isCameraReadyForMic = true;
                 startSpeechRecognition();
@@ -2255,7 +2222,6 @@
         }));
     }
 
-    /* GPS取得完了後のみサーバーへ現在地と目的地を送信 */
     setInterval(() => {
         if (ws.readyState === WebSocket.OPEN && currentLat !== null && currentLon !== null) {
             ws.send(JSON.stringify({
@@ -2386,9 +2352,6 @@
         return null;
     }
 
-    /* =========================================================================
-       音声認識エンジン（1フレーズごとの自動再スタート＋無音ハング自動復旧）
-       ========================================================================= */
     let isRecognizing = false;
     let micRestartTimer = null;
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2397,7 +2360,7 @@
         if (!SpeechRecognition) return null;
         const rec = new SpeechRecognition();
         rec.lang = 'ja-JP';
-        rec.continuous = false; // iOS Safariではfalseにして1発話ごとに再接続する方がハングしない
+        rec.continuous = false;
         rec.interimResults = true;
         rec.maxAlternatives = 5;
 
@@ -2637,7 +2600,6 @@
         }
     }
 
-    // バックグラウンド監視タイマー：無音ハングや停止状態を自動検知して再生成・再開する
     setInterval(() => {
         if (!isCameraReadyForMic || isSpeaking) return;
         const idleMs = Date.now() - lastMicActivityTime;
@@ -2696,7 +2658,6 @@
         }
 
         if (isNavActive) {
-            // サーバー側から到着フラグまたは「到着」メッセージが来た場合もAR HUD案内を自動終了
             if (
                 isConfirmed &&
                 (
@@ -2771,7 +2732,6 @@
 
         utterance.onstart = () => {
             isSpeaking = true;
-            // iOS Safariでonendが発火しないバグへの保険（文字数×180ms＋2秒で強制解除）
             const maxMs = Math.max(3000, text.length * 180 + 2000);
             speakFallbackTimer = setTimeout(finishSpeaking, maxMs);
         };
