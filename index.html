@@ -456,14 +456,37 @@
             border-color: #fff;
         }
 
-        /* 現在地マーカー（矢印なし・シンプルドット） */
+        /* Googleマップ風 現在地マーカー */
         .user-marker {
-            width: 18px;
-            height: 18px;
+            width: 20px;
+            height: 20px;
             background: #4285F4;
             border: 3px solid #ffffff;
             border-radius: 50%;
             box-shadow: 0 0 10px rgba(66, 133, 244, 0.9), 0 2px 5px rgba(0, 0, 0, 0.45);
+            position: relative;
+        }
+        .user-marker::before {
+            content: "";
+            position: absolute;
+            top: -14px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 28px;
+            height: 16px;
+            background: radial-gradient(ellipse at bottom, rgba(66, 133, 244, 0.65) 0%, rgba(66, 133, 244, 0) 75%);
+            clip-path: polygon(50% 100%, 0% 0%, 100% 0%);
+            pointer-events: none;
+        }
+        .user-marker::after {
+            content: "";
+            position: absolute;
+            top: -8px;
+            left: 50%;
+            transform: translateX(-50%);
+            border-left: 5px solid transparent;
+            border-right: 5px solid transparent;
+            border-bottom: 8px solid #1a73e8;
         }
 
         /* 候補カードリスト（2列グリッドで縦幅を節約） */
@@ -1360,7 +1383,7 @@
         attributionControl: false
     });
     const el = document.createElement('div'); el.className = 'user-marker';
-    const userMarker = new maplibregl.Marker({ element: el, anchor: 'center' });
+    const userMarker = new maplibregl.Marker({ element: el, anchor: 'center', rotationAlignment: 'map' });
     let destMarker = null;
 
     function setupAerialOverlayLayer() {
@@ -1501,7 +1524,7 @@
         unlockIosAudioAndSpeech(false);
         resetAllUI();
         
-        currentDestination = removeSpaces(item.name);
+        currentDestination = item.name;
         isConfirmed = true;
         currentCandidates = [];
         currentAlternatives = [];
@@ -1554,6 +1577,7 @@
                 readText += `${c.id}番、${c.name}、およそ${c.distance_str}。`;
             });
             readText += "番号を教えてください。";
+            // 候補説明中はマイクを閉じずに割り込み選択（「2番」など）を受け付ける
             speakText(readText, { allowBargeIn: true });
         }
     }
@@ -1661,6 +1685,7 @@
         lastBearing = smoothBearing;
 
         userMarker.setLngLat([viewLon, viewLat]);
+        userMarker.setRotation(smoothBearing);
 
         const mapHeight = document.getElementById('map').clientHeight || 200;
         const topPad = Math.min(80, Math.round(mapHeight * 0.35));
@@ -1679,7 +1704,7 @@
     function setManualDestination() {
         unlockIosAudioAndSpeech(false);
         resetAllUI();
-        const inputVal = removeSpaces(document.getElementById('manualDest').value);
+        const inputVal = document.getElementById('manualDest').value.trim();
         if (inputVal) {
             if (currentLat === null || currentLon === null) {
                 speakText("現在地を取得中です。少々お待ちください。");
@@ -2040,16 +2065,12 @@
         "平引き", "ひらびき", "兵引き", "閉壁", "弊壁", "ベキ", "べき", "hey vickie", "hey viki", "viki", "beki"
     ];
 
-    function removeSpaces(text) {
-        return String(text || "").replace(/[\s\u3000]+/g, "").trim();
-    }
-
     function normalizeWithMap(raw) {
         let norm = "";
         const map = [];
         for (let i = 0; i < raw.length; i++) {
             let ch = raw[i].replace(/[Ａ-Ｚａ-ｚ０-９]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0));
-            if (/[,，、。.\s\u3000！？!?]/.test(ch)) continue;
+            if (/[,，、。.\s！？!?]/.test(ch)) continue;
             ch = ch.toLowerCase();
             for (const c of ch) {
                 norm += c;
@@ -2073,17 +2094,16 @@
         }
         if (!best) return { found: false, cleaned: "", normalized: norm };
         const endRaw = map[best.idx + best.len - 1] + 1;
-        const cleaned = rawText.substring(endRaw).replace(/^[,，、。.\s\u3000！？!?]+/, '').trim();
+        const cleaned = rawText.substring(endRaw).replace(/^[,，、。.\s！？!?]+/, '').trim();
         return { found: true, cleaned: cleaned, normalized: norm };
     }
 
     function extractKeyword(cleanedText) {
-        const noSpace = removeSpaces(cleanedText);
-        let pureKeyword = noSpace
+        let pureKeyword = cleanedText
             .replace(/(?:に案内して|へ案内して|案内して|に行きたい|へ行きたい|行きたい|にナビして|へナビして|ナビして|探して|教えて|案内|まで|につれていって|へつれていって|つれていって|に連れて行って|へ連れて行って|連れて行って)+$/g, '')
             .replace(/^(?:に|へ|まで|を|が|の)+/g, '')
             .trim();
-        return removeSpaces(pureKeyword || noSpace);
+        return pureKeyword || cleanedText;
     }
 
     function collectAlternatives(result, primaryRaw, primaryCleaned, primaryKeyword) {
@@ -2098,10 +2118,10 @@
             if (w.found && w.cleaned) {
                 cand = w.cleaned;
             } else {
-                cand = txt.substring(prefixLen).replace(/^[,，、。.\s\u3000]+/, '').trim();
+                cand = txt.substring(prefixLen).replace(/^[,，、。.\s]+/, '').trim();
             }
             if (!cand) continue;
-            const k = removeSpaces(extractKeyword(cand));
+            const k = extractKeyword(cand);
             if (k && k !== primaryKeyword && !alts.includes(k)) alts.push(k);
             if (alts.length >= 5) break;
         }
@@ -2129,6 +2149,7 @@
         return 0;
     }
 
+    // 候補説明の音声がマイクに回り込んだ文字列を除去し、ユーザーの割り込み発話だけを取り出す
     function stripCandidateSpeechEcho(rawText) {
         let cleaned = rawText;
         if (currentCandidateSpeechText) {
@@ -2192,9 +2213,6 @@
         return null;
     }
 
-    /* =========================================================================
-       音声認識エンジン（1フレーズごとの自動再スタート＋無音ハング自動復旧）
-       ========================================================================= */
     let isRecognizing = false;
     let micRestartTimer = null;
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2242,6 +2260,7 @@
                 rawText = rawText.replace(lastSpokenText, "").trim();
             }
 
+            // 候補選択待ち（1番・2番などの説明中を含む）は途中結果（interim）でも即割り込み選択
             if (currentCandidates.length > 0 && !isConfirmed) {
                 const quickId = matchCandidateFromSpeech(rawText, lastResult);
                 if (quickId) {
@@ -2252,6 +2271,7 @@
                         return;
                     }
                 }
+                // 候補読み上げ中にエコーだけを拾った場合はここで無視
                 if (isSpeakingCandidateList) {
                     return;
                 }
@@ -2382,9 +2402,7 @@
                     return;
                 }
                 const pureKeyword = extractKeyword(cleanedText);
-                const alts = collectAlternatives(lastResult, rawText, cleanedText, pureKeyword)
-                    .map(a => removeSpaces(a))
-                    .filter(Boolean);
+                const alts = collectAlternatives(lastResult, rawText, cleanedText, pureKeyword);
 
                 resetAllUI();
                 
@@ -2534,9 +2552,8 @@
 
             const destElement = document.getElementById('destDisplay');
             if (data.parsed_keyword) {
-                const cleanKw = removeSpaces(data.parsed_keyword);
-                destElement.innerText = cleanKw;
-                currentDestination = cleanKw;
+                destElement.innerText = data.parsed_keyword;
+                currentDestination = data.parsed_keyword;
             }
 
             if (!isConfirmed && data.candidates && data.candidates.length > 0) {
