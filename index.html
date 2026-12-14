@@ -312,7 +312,7 @@
             font-weight: bold;
         }
 
-        /* ナビダッシュボード：左（進行・目的地・3D AR矢印＋ミニマップ） / 右（障害物・翻訳） */
+        /* ナビダッシュボード：左（進行・目的地・フル幅ミニマップ） / 右（障害物・翻訳） */
         .nav-dashboard {
             flex: 1;
             min-width: 0;
@@ -402,139 +402,14 @@
             flex-shrink: 0;
         }
 
-        /* AR誘導ビュー（3D立体矢印 ＋ 2Dミニマップ並列表示） */
+        /* ナビマップステージ（左のAR枠を廃止し、全体をミニマップ化） */
         .ar-nav-stage {
             flex: 1 1 120px;
             min-width: 0;
             min-height: 120px;
-            display: grid;
-            grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-            gap: clamp(6px, 1vmin, 10px);
+            display: flex;
             align-items: stretch;
             overflow: hidden;
-        }
-        .ar-arrow-box {
-            background: #000000;
-            border: 1px solid rgba(0, 243, 255, 0.35);
-            border-radius: 12px;
-            position: relative;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: space-between;
-            padding: 6px;
-            min-width: 0;
-            min-height: 0;
-            overflow: hidden;
-            perspective: 440px;
-        }
-
-        .ar-box-header {
-            width: 100%;
-            display: flex;
-            align-items: center;
-            justify-content: flex-start;
-            z-index: 5;
-            flex-shrink: 0;
-        }
-        .ar-hud-label {
-            font-size: clamp(0.62rem, 1vw, 0.74rem);
-            color: var(--hud-cyan);
-            letter-spacing: 0.6px;
-            font-weight: bold;
-            display: flex;
-            align-items: center;
-            gap: 5px;
-            white-space: nowrap;
-        }
-        .track-dot {
-            width: 7px;
-            height: 7px;
-            border-radius: 50%;
-            background: #555;
-            display: inline-block;
-            flex-shrink: 0;
-            transition: background 0.15s, box-shadow 0.15s;
-        }
-        .track-dot.active {
-            background: var(--hud-green);
-            box-shadow: 0 0 8px var(--hud-green);
-        }
-
-        .ar-heading-badge,
-        .indoor-dir-bar {
-            display: none !important;
-        }
-
-        .ar-box-footer {
-            width: 100%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 5;
-            flex-shrink: 0;
-        }
-        .ar-turn-info {
-            width: 100%;
-            font-size: clamp(0.76rem, 1.3vw, 0.96rem);
-            font-weight: bold;
-            color: var(--hud-green);
-            text-shadow: 0 0 10px rgba(8, 247, 143, 0.7);
-            letter-spacing: 0.3px;
-            text-align: center;
-            line-height: 1.2;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
-        .ar-3d-plane {
-            transform: rotateX(46deg);
-            transform-style: preserve-3d;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            width: 100%;
-            flex: 1;
-            min-height: 0;
-            position: relative;
-            overflow: hidden;
-        }
-        .ar-compass-ring {
-            position: absolute;
-            height: 85%;
-            max-width: 85%;
-            aspect-ratio: 1 / 1;
-            border: 2px dashed rgba(0, 243, 255, 0.35);
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: transform 0.1s linear;
-            pointer-events: none;
-        }
-        .ar-compass-ring span {
-            position: absolute;
-            font-size: 0.65rem;
-            font-weight: bold;
-            color: rgba(0, 243, 255, 0.7);
-        }
-        .ar-compass-ring .c-n { top: 2px; color: var(--hud-red); }
-        .ar-compass-ring .c-e { right: 5px; }
-        .ar-compass-ring .c-s { bottom: 2px; }
-        .ar-compass-ring .c-w { left: 5px; }
-
-        #arArrowSvg {
-            height: 75%;
-            max-width: 75%;
-            width: auto;
-            filter: drop-shadow(0 0 14px rgba(0, 243, 255, 0.95));
-            transition: transform 0.1s linear;
-            animation: ar-float 1.8s ease-in-out infinite;
-        }
-        @keyframes ar-float {
-            0%, 100% { translate: 0 0; }
-            50% { translate: 0 -4px; }
         }
 
         /* ミニマップラッパー ＋ 航空写真切替ボタン */
@@ -542,6 +417,7 @@
             position: relative;
             width: 100%;
             height: 100%;
+            flex: 1;
             min-width: 0;
             min-height: 120px;
             border-radius: 12px;
@@ -580,14 +456,37 @@
             border-color: #fff;
         }
 
-        /* 現在地マーカー（矢印なし・シンプルドット） */
+        /* Googleマップ風 現在地マーカー */
         .user-marker {
-            width: 18px;
-            height: 18px;
+            width: 20px;
+            height: 20px;
             background: #4285F4;
             border: 3px solid #ffffff;
             border-radius: 50%;
             box-shadow: 0 0 10px rgba(66, 133, 244, 0.9), 0 2px 5px rgba(0, 0, 0, 0.45);
+            position: relative;
+        }
+        .user-marker::before {
+            content: "";
+            position: absolute;
+            top: -14px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 28px;
+            height: 16px;
+            background: radial-gradient(ellipse at bottom, rgba(66, 133, 244, 0.65) 0%, rgba(66, 133, 244, 0) 75%);
+            clip-path: polygon(50% 100%, 0% 0%, 100% 0%);
+            pointer-events: none;
+        }
+        .user-marker::after {
+            content: "";
+            position: absolute;
+            top: -8px;
+            left: 50%;
+            transform: translateX(-50%);
+            border-left: 5px solid transparent;
+            border-right: 5px solid transparent;
+            border-bottom: 8px solid #1a73e8;
         }
 
         /* 候補カードリスト（2列グリッドで縦幅を節約） */
@@ -754,7 +653,7 @@
     </div>
 
     <div class="nav-dashboard hide-mode" id="navDashboard">
-        <!-- 左カラム：進行方向＋目的地＋AR3D矢印＆ミニマップ -->
+        <!-- 左カラム：進行方向＋目的地＋ミニマップ -->
         <div class="hud-column">
             <div class="nav-banner hide-mode" id="navBanner">
                 <div class="nav-arrow-icon" id="navArrow"></div>
@@ -777,39 +676,8 @@
                 </div>
             </div>
 
-            <!-- 3D AR立体矢印 ＋ ミニマップ並列ステージ -->
+            <!-- フル幅ミニマップステージ -->
             <div class="ar-nav-stage">
-                <div class="ar-arrow-box">
-                    <div class="ar-box-header">
-                        <div class="ar-hud-label">
-                            <span class="track-dot" id="camTrackDot"></span>
-                            <span>AR HUD</span>
-                        </div>
-                    </div>
-                    
-                    <div class="ar-3d-plane">
-                        <div class="ar-compass-ring" id="arCompassRing">
-                            <span class="c-n">N</span>
-                            <span class="c-e">E</span>
-                            <span class="c-s">S</span>
-                            <span class="c-w">W</span>
-                        </div>
-                        <svg id="arArrowSvg" viewBox="0 0 120 140" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <!-- 外周グローライン -->
-                            <path d="M60 8 L108 66 H80 V130 H40 V66 H12 L60 8 Z"
-                                  fill="rgba(0, 243, 255, 0.22)"
-                                  stroke="#00f3ff" stroke-width="5" stroke-linejoin="round"/>
-                            <!-- 内側コア矢印 -->
-                            <path d="M60 22 L92 60 H72 V118 H48 V60 H28 L60 22 Z"
-                                  fill="#08f78f" opacity="0.9"/>
-                        </svg>
-                    </div>
-
-                    <div class="ar-box-footer">
-                        <div class="ar-turn-info" id="arTurnText">ルート待機中</div>
-                    </div>
-                </div>
-
                 <div class="map-wrapper">
                     <button class="map-aerial-btn" id="aerialToggleBtn" onclick="toggleAerialPhoto()" title="ミニマップの航空写真表示を切り替え">航空写真: OFF</button>
                     <div id="map"></div>
@@ -1302,7 +1170,6 @@
         if (heading !== null && !isNaN(heading)) {
             const isPortraitForced = window.matchMedia("(orientation: portrait)").matches;
             deviceHeading = isPortraitForced ? (heading + 270) % 360 : heading;
-            updateArArrowDisplay();
         }
     }
     window.addEventListener("deviceorientationabsolute", handleOrientation, true);
@@ -1314,67 +1181,16 @@
         if (targetRouteBearing !== null) {
             gpsCourseHeading = targetRouteBearing;
         }
-        updateArArrowDisplay();
     }
 
     window.addEventListener("keydown", (e) => {
         if (document.activeElement && document.activeElement.tagName === "INPUT") return;
         if (e.key === "ArrowLeft") {
             manualSimOffset = (manualSimOffset - 15 + 360) % 360;
-            updateArArrowDisplay();
         } else if (e.key === "ArrowRight") {
             manualSimOffset = (manualSimOffset + 15) % 360;
-            updateArArrowDisplay();
         }
     });
-
-    function getDirectionLabel(relAngle) {
-        const a = ((relAngle + 540) % 360) - 180;
-        if (Math.abs(a) <= 20) return "直進";
-        if (a > 20 && a <= 65) return "斜め右へ";
-        if (a > 65 && a <= 135) return "右折";
-        if (a < -20 && a >= -65) return "斜め左へ";
-        if (a < -65 && a >= -135) return "左折";
-        return "後ろ方向へUターン";
-    }
-
-    function updateArArrowDisplay() {
-        const arrowEl = document.getElementById('arArrowSvg');
-        const ringEl = document.getElementById('arCompassRing');
-        const turnTextEl = document.getElementById('arTurnText');
-        if (!arrowEl || !turnTextEl) return;
-
-        let currentUserHeading;
-
-        if (deviceHeading !== null) {
-            currentUserHeading = (deviceHeading + manualSimOffset) % 360;
-        } else {
-            const baseHeading = (gpsCourseHeading !== null)
-                ? gpsCourseHeading
-                : (targetRouteBearing !== null ? targetRouteBearing : 0);
-            currentUserHeading = (baseHeading + visualYawOffset + manualSimOffset + 360) % 360;
-        }
-
-        if (ringEl) {
-            ringEl.style.transform = `rotate(${-currentUserHeading}deg)`;
-        }
-
-        if (targetRouteBearing === null) {
-            arrowEl.style.transform = `rotate(0deg)`;
-            turnTextEl.innerText = isNavActive ? "ルート検索中..." : "ルート待機中";
-            return;
-        }
-
-        const relAngle = (targetRouteBearing - currentUserHeading + 360) % 360;
-        arrowEl.style.transform = `rotate(${relAngle}deg)`;
-
-        const dirLabel = getDirectionLabel(relAngle);
-        const distStr = (nextWaypointDist !== null)
-            ? (nextWaypointDist >= 1000 ? `${(nextWaypointDist / 1000).toFixed(1)}km` : `${Math.round(nextWaypointDist)}m`)
-            : "";
-
-        turnTextEl.innerText = distStr ? `${dirLabel}（約${distStr}）` : dirLabel;
-    }
 
     function stopSpeaking() {
         if ('speechSynthesis' in window) {
@@ -1467,7 +1283,6 @@
         targetRouteBearing = null;
         nextWaypointDist = null;
         visualYawOffset = 0;
-        updateArArrowDisplay();
     }
 
     function resetAllUI() {
@@ -1540,7 +1355,6 @@
                     }, 50);
                 }
             }
-            updateArArrowDisplay();
         } else {
             exitNavigation();
         }
@@ -1561,7 +1375,7 @@
         attributionControl: false
     });
     const el = document.createElement('div'); el.className = 'user-marker';
-    const userMarker = new maplibregl.Marker({ element: el, anchor: 'center' });
+    const userMarker = new maplibregl.Marker({ element: el, anchor: 'center', rotationAlignment: 'map' });
     let destMarker = null;
 
     function setupAerialOverlayLayer() {
@@ -1818,7 +1632,6 @@
 
             targetRouteBearing = targetBearing;
             nextWaypointDist = distMeters(viewLat, viewLon, currentDestLat, currentDestLon);
-            updateArArrowDisplay();
 
             if (path.length > 1 && map.isStyleLoaded()) {
                 try {
@@ -1853,7 +1666,6 @@
             targetBearing = calculateBearing(lat, lon, currentDestLat, currentDestLon);
             targetRouteBearing = targetBearing;
             nextWaypointDist = distMeters(lat, lon, currentDestLat, currentDestLon);
-            updateArArrowDisplay();
         }
 
         if (smoothBearing === null) {
@@ -1864,6 +1676,7 @@
         lastBearing = smoothBearing;
 
         userMarker.setLngLat([viewLon, viewLat]);
+        userMarker.setRotation(smoothBearing);
 
         const mapHeight = document.getElementById('map').clientHeight || 200;
         const topPad = Math.min(80, Math.round(mapHeight * 0.35));
@@ -1973,6 +1786,7 @@
     const canvas = document.getElementById('canvas');
     const ctx = canvas.getContext('2d');
 
+    /* 2Dグリッド・ブロックマッチング＋サブピクセル補間（首振り追跡 ＋ 画面占有急接近検知） */
     const flowCanvas = document.getElementById('flowCanvas');
     const flowCtx = flowCanvas.getContext('2d', { willReadFrequently: true });
     const FLOW_W = 80;
@@ -2103,7 +1917,6 @@
                 if (Math.abs(yawDelta) > 0.18 && Math.abs(yawDelta) < 18) {
                     visualYawOffset = (visualYawOffset + yawDelta + 360) % 360;
                     flashTrackIndicator();
-                    updateArArrowDisplay();
                 }
             }
         }
@@ -2352,6 +2165,9 @@
         return null;
     }
 
+    /* =========================================================================
+       音声認識エンジン（1フレーズごとの自動再スタート＋無音ハング自動復旧）
+       ========================================================================= */
     let isRecognizing = false;
     let micRestartTimer = null;
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
