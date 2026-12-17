@@ -701,9 +701,28 @@
     let latestOriginalText = "";
     let isTranslatingPhoto = false;
     let translateTimeoutTimer = null;
-    const TRANSLATE_TIMEOUT_MS = 15000;
+    const TRANSLATE_TIMEOUT_MS = 22000; // サーバー側の最大待ち時間（約20秒）より長くする
     let lastPhotoTriggerTime = 0;
     let lastSentImageSignature = "";
+
+    /* 接続状態の表示（切断中は画面下部に表示。5秒以上続いたら1回だけ音声で知らせる） */
+    let connBannerEl = null;
+    let wsLostSpeechTimer = null;
+    let wsLostAnnounced = false;
+
+    function setConnectionBanner(visible) {
+        if (!connBannerEl) {
+            connBannerEl = document.createElement('div');
+            connBannerEl.style.cssText =
+                "position:fixed;left:50%;transform:translateX(-50%);" +
+                "bottom:calc(env(safe-area-inset-bottom, 0px) + 12px);" +
+                "z-index:9999;padding:6px 16px;border:2px solid #FF2A6D;border-radius:999px;" +
+                "background:#000;color:#FF2A6D;font-weight:bold;font-size:14px;display:none;";
+            connBannerEl.textContent = "⚠️ サーバーとの接続が切れました。再接続中…";
+            document.body.appendChild(connBannerEl);
+        }
+        connBannerEl.style.display = visible ? "block" : "none";
+    }
 
     function connectWebSocket() {
         if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -715,6 +734,15 @@
         ws.onopen = () => {
             console.log("WebSocket接続完了");
             wsReconnectDelay = 1000;
+            setConnectionBanner(false);
+            if (wsLostSpeechTimer) {
+                clearTimeout(wsLostSpeechTimer);
+                wsLostSpeechTimer = null;
+            }
+            if (wsLostAnnounced) {
+                wsLostAnnounced = false;
+                speakText("接続が回復しました。");
+            }
             if (wsReconnectTimer) {
                 clearTimeout(wsReconnectTimer);
                 wsReconnectTimer = null;
@@ -727,6 +755,17 @@
             console.warn("WebSocketが切断されました。自動再接続します...");
             if (isTranslatingPhoto) {
                 setTranslationLoadingState(false);
+                updateTranslationCards("接続が切れました。もう一度お試しください", "");
+            }
+            setConnectionBanner(true);
+            if (!wsLostSpeechTimer && !wsLostAnnounced) {
+                wsLostSpeechTimer = setTimeout(() => {
+                    wsLostSpeechTimer = null;
+                    if (!ws || ws.readyState !== WebSocket.OPEN) {
+                        wsLostAnnounced = true;
+                        speakText("接続が切れました。再接続しています。");
+                    }
+                }, 5000);
             }
             scheduleWsReconnect();
         };
@@ -1172,6 +1211,7 @@
     let currentDestLat = null;
     let currentDestLon = null;
     let currentDestination = "";
+    let confirmedSelection = null; // 確定した候補 {name, lat, lon}。再接続後の復帰用
     let isSpeaking = false;
     let isNavActive = false;
     let isConfirmed = false;
@@ -1342,6 +1382,11 @@
         document.getElementById('navArrow').innerText = "";
         document.getElementById('candidateList').classList.add('hide-mode');
         document.getElementById('candidateList').textContent = "";
+        // 翻訳中に別の操作をした場合、破棄される応答を待ち続けないよう解除する
+        if (isTranslatingPhoto) {
+            setTranslationLoadingState(false);
+            updateTranslationCards("", "");
+        }
     }
 
     function sendResetToServer() {
@@ -1362,6 +1407,7 @@
         detailsTarget = currentDestination;
         resetAllUI();
         isConfirmed = false;
+        confirmedSelection = null;
         currentDestination = "";
         currentCandidates = [];
         currentAlternatives = [];
@@ -1567,6 +1613,7 @@
         const cleanItemName = removeSpaces(item.name);
         currentDestination = cleanItemName;
         isConfirmed = true;
+        confirmedSelection = { name: cleanItemName, lat: item.lat, lon: item.lon };
         currentCandidates = [];
         currentAlternatives = [];
         hasAnnouncedCandidates = false;
@@ -2116,7 +2163,7 @@
 
     setInterval(() => {
         if (ws && ws.readyState === WebSocket.OPEN && currentLat !== null && currentLon !== null) {
-            ws.send(JSON.stringify({
+            const payload = {
                 image: null,
                 lat: currentLat,
                 lon: currentLon,
@@ -2125,7 +2172,13 @@
                 reset: !isNavActive,
                 alternatives: isNavActive ? currentAlternatives : [],
                 epoch: navEpoch
-            }));
+            };
+            // 再接続後にサーバーが目的地を取り違えないよう、確定した候補を毎回添える
+            if (isNavActive && isConfirmed && confirmedSelection &&
+                confirmedSelection.name === currentDestination) {
+                payload.selected = confirmedSelection;
+            }
+            ws.send(JSON.stringify(payload));
         }
     }, 1000);
 
@@ -2598,6 +2651,13 @@
 
         if (data.type === "translation_result") {
             setTranslationLoadingState(false);
+            if (data.error) {
+                // エラー文は「〜と書いてあります」を付けずにそのまま案内する
+                const errMsg = data.translated_text || "翻訳できませんでした。もう一度お試しください。";
+                updateTranslationCards(errMsg, "");
+                speakText(errMsg);
+                return;
+            }
             latestTranslatedText = data.translated_text || "";
             latestOriginalText = data.original_text || "";
 

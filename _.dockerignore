@@ -1,0 +1,20 @@
+.env
+.env.*
+__pycache__/
+*.py[cod]
+*$py.class
+.git/
+.gitignore
+.vscode/
+.idea/
+venv/
+.venv/
+*.log
+
+# サーバー側の物体検知は現行の画面では使わないため、イメージに入れない（軽量化）
+detector_module.py
+yolov8n.pt
+
+# 開発用・ドキュメント
+test_yahoo.py
+*.md

@@ -10,7 +10,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# SEC-04: 非rootユーザーを作成
+# 非rootユーザーを作成
 RUN addgroup --system --gid 1000 appgroup && \
     adduser --system --uid 1000 --ingroup appgroup --no-create-home appuser
 
@@ -21,4 +21,7 @@ COPY --chown=appuser:appgroup . .
 USER appuser
 
 EXPOSE 8000
-CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+
+# Render は環境変数 PORT を渡す。無ければ 8000。
+# --ws-max-size: WebSocket 1メッセージの上限（約2MB）
+CMD ["sh", "-c", "uvicorn server:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --ws-max-size 2000000"]

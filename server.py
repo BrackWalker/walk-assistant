@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import base64
 import json
 import logging
@@ -46,7 +47,12 @@ STORE_KEYWORDS = ["店", "歯科", "クリニック", "医院", "病院", "カ�
 
 DEFAULT_LAT = 33.2382
 DEFAULT_LON = 131.6126
-REROUTE_DISTANCE_M = 30.0
+# 曲がり角の案内を更新するため、15m 以上動いたらルートを再計算する（旧: 30m）
+REROUTE_DISTANCE_M = 15.0
+# 1メッセージの最大文字数（Base64画像を含む）。これを超えるものは無視する
+MAX_WS_MESSAGE_CHARS = 2_000_000
+# 同じ接続からの翻訳要求の最小間隔（秒）。Gemini の課金・クォータ消費の防止
+TRANSLATE_MIN_INTERVAL_S = 3.0
 MAX_VARIANTS = 5
 KANA_ONLY_RE = re.compile(r"^[ぁ-ゖァ-ヺー]+$")
 
@@ -76,10 +82,9 @@ app = FastAPI()
 
 @app.get("/")
 async def get():
-    for filename in ("index.html", "index_3.html", "index_2.html"):
-        if os.path.exists(filename):
-            with open(filename, "r", encoding="utf-8") as f:
-                return HTMLResponse(content=f.read())
+    if os.path.exists("index.html"):
+        with open("index.html", "r", encoding="utf-8") as f:
+            return HTMLResponse(content=f.read())
     return HTMLResponse(content="<h1>エラー: index.htmlが見つかりません。</h1>", status_code=404)
 
 
@@ -501,11 +506,15 @@ async def websocket_endpoint(websocket: WebSocket):
 
     last_det_res = {"objects": [], "warning_msg": None}
     frame_counter = 0
+    last_translate_at = 0.0
 
     try:
         while True:
             try:
                 data_str = await websocket.receive_text()
+                if len(data_str) > MAX_WS_MESSAGE_CHARS:
+                    logger.warning("Oversized WebSocket message ignored.")
+                    continue
                 data = json.loads(data_str)
                 if not isinstance(data, dict):
                     continue
@@ -517,14 +526,24 @@ async def websocket_endpoint(websocket: WebSocket):
             client_epoch = data.get("epoch", 0)
 
             if data.get("translate_photo"):
-                photo_b64 = data.get("image")
-                photo_frame = await asyncio.to_thread(base64_to_cv2, photo_b64) if photo_b64 else None
-                trans_res = await asyncio.to_thread(translate_image_text, photo_frame)
+                now_mono = time.monotonic()
+                if now_mono - last_translate_at < TRANSLATE_MIN_INTERVAL_S:
+                    trans_res = {
+                        "original_text": "",
+                        "translated_text": "翻訳の間隔が短すぎます。少し待ってからもう一度お試しください。",
+                        "error": True,
+                    }
+                else:
+                    last_translate_at = now_mono
+                    photo_b64 = data.get("image")
+                    photo_frame = await asyncio.to_thread(base64_to_cv2, photo_b64) if photo_b64 else None
+                    trans_res = await asyncio.to_thread(translate_image_text, photo_frame)
                 try:
                     await websocket.send_text(json.dumps({
                         "type": "translation_result",
                         "original_text": trans_res.get("original_text", ""),
                         "translated_text": trans_res.get("translated_text", ""),
+                        "error": bool(trans_res.get("error", False)),
                         "epoch": client_epoch
                     }, ensure_ascii=False))
                 except RuntimeError:
@@ -706,4 +725,5 @@ async def websocket_endpoint(websocket: WebSocket):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    # Render などは環境変数 PORT でポートを指定してくる
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), ws_max_size=MAX_WS_MESSAGE_CHARS)

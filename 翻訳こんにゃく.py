@@ -94,14 +94,16 @@ def translate_image_text(frame, target_lang="ja"):
         return {
             "original_text": "",
             "translated_text": "カメラ画像を取得できませんでした",
-            "display_msg": "画像なし"
+            "display_msg": "画像なし",
+            "error": True
         }
 
     if not GEMINI_API_KEY:
         return {
             "original_text": "",
             "translated_text": "APIキーが未設定です（環境変数を確認してください）",
-            "display_msg": "設定エラー"
+            "display_msg": "設定エラー",
+            "error": True
         }
 
     t0 = time.time()
@@ -149,12 +151,13 @@ def translate_image_text(frame, target_lang="ja"):
         print(f"[Gemini高速翻訳完了: {elapsed:.2f}秒] 原文: {orig} -> 訳文: {trans}", flush=True)
 
         if not orig and not trans:
-            return {"original_text": "", "translated_text": "", "display_msg": "---"}
+            return {"original_text": "", "translated_text": "", "display_msg": "---", "error": False}
 
         return {
             "original_text": orig,
             "translated_text": trans,
-            "display_msg": f"【検出】{orig}\n【翻訳】{trans}" if orig else trans
+            "display_msg": f"【検出】{orig}\n【翻訳】{trans}" if orig else trans,
+            "error": False
         }
 
     except Exception as e:
@@ -163,5 +166,6 @@ def translate_image_text(frame, target_lang="ja"):
         return {
             "original_text": "",
             "translated_text": "読み取りがタイムアウトしました。もう一度お試しください。",
-            "display_msg": "通信エラー"
+            "display_msg": "通信エラー",
+            "error": True
         }
