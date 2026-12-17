@@ -10,7 +10,15 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+# SEC-04: 非rootユーザーを作成
+RUN addgroup --system --gid 1000 appgroup && \
+    adduser --system --uid 1000 --ingroup appgroup --no-create-home appuser
+
+# 所有権を非rootユーザーに変更してコピー
+COPY --chown=appuser:appgroup . .
+
+# 以降の実行を非rootユーザーに切り替え
+USER appuser
 
 EXPOSE 8000
 CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
