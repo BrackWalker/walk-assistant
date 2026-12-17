@@ -1,3 +1,4 @@
+import os
 import sys
 import base64
 import json
@@ -39,7 +40,8 @@ try:
 except ImportError:
     kakasi = None
 
-YAHOO_CLIENT_ID = "dmVyPTIwMjUwNyZpZD1yME52WEJwUzVDJmhhc2g9TlRrek5HUXlPREJtTjJZek4yTTJNZw"
+# SEC-02: 環境変数から読み込み（コード内に直書きしない）
+YAHOO_CLIENT_ID = os.environ.get("YAHOO_CLIENT_ID", "")
 STORE_KEYWORDS = ["店", "歯科", "クリニック", "医院", "病院", "カーブス", "ビル", "サロン", "スクール", "教室", "薬局", "駐車場"]
 
 DEFAULT_LAT = 33.2382
@@ -66,16 +68,19 @@ except ImportError:
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("server")
 
+if not YAHOO_CLIENT_ID:
+    logger.warning("環境変数 YAHOO_CLIENT_ID が設定されていません。目的地検索が無効になります。")
+
 app = FastAPI()
 
 
 @app.get("/")
 async def get():
-    try:
-        with open("index.html", "r", encoding="utf-8") as f:
-            return HTMLResponse(content=f.read())
-    except FileNotFoundError:
-        return HTMLResponse(content="<h1>エラー: index.htmlが見つかりません。</h1>", status_code=404)
+    for filename in ("index.html", "index_3.html", "index_2.html"):
+        if os.path.exists(filename):
+            with open(filename, "r", encoding="utf-8") as f:
+                return HTMLResponse(content=f.read())
+    return HTMLResponse(content="<h1>エラー: index.htmlが見つかりません。</h1>", status_code=404)
 
 
 def is_abstract_search(raw_text: str) -> bool:
@@ -702,4 +707,3 @@ async def websocket_endpoint(websocket: WebSocket):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
-```[cite: 11]

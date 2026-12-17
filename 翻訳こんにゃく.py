@@ -19,6 +19,9 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 # TCP/SSL接続を使い回して通信オーバーヘッドを削減するSession
 _session = requests.Session()
 _session.headers.update({"Content-Type": "application/json"})
+# SEC-02: URLクエリ(?key=...)ではなくヘッダーでAPIキーを送信
+if GEMINI_API_KEY:
+    _session.headers.update({"x-goog-api-key": GEMINI_API_KEY})
 
 HAS_ALPHABET_RE = re.compile(r"[A-Za-z]")
 
@@ -30,7 +33,7 @@ def detect_fastest_gemini_model() -> str:
         return default_model
 
     try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
+        url = "https://generativelanguage.googleapis.com/v1beta/models"
         res = _session.get(url, timeout=4)
         if res.status_code == 200:
             models = res.json().get("models", [])
@@ -119,7 +122,7 @@ def translate_image_text(frame, target_lang="ja"):
             "※文字がなければ「なし」とのみ出力。"
         )
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{FASTEST_MODEL}:generateContent?key={GEMINI_API_KEY}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{FASTEST_MODEL}:generateContent"
         payload = {
             "contents": [{
                 "parts": [

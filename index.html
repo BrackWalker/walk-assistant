@@ -689,7 +689,76 @@
 <canvas id="flowCanvas"></canvas>
 
 <script>
-    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    /* =========================================================================
+       WebSocket 自動再接続（ERR-02）
+       ========================================================================= */
+    let ws = null;
+    let wsReconnectTimer = null;
+    let wsReconnectDelay = 1000;
+    const WS_MAX_RECONNECT_DELAY = 15000;
+
+    let latestTranslatedText = "";
+    let latestOriginalText = "";
+    let isTranslatingPhoto = false;
+    let translateTimeoutTimer = null;
+    const TRANSLATE_TIMEOUT_MS = 15000;
+    let lastPhotoTriggerTime = 0;
+    let lastSentImageSignature = "";
+
+    function connectWebSocket() {
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+            return;
+        }
+        const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
+        ws = new WebSocket(`${protocol}://${location.host}/ws`);
+
+        ws.onopen = () => {
+            console.log("WebSocket接続完了");
+            wsReconnectDelay = 1000;
+            if (wsReconnectTimer) {
+                clearTimeout(wsReconnectTimer);
+                wsReconnectTimer = null;
+            }
+        };
+
+        ws.onmessage = handleWsMessage;
+
+        ws.onclose = () => {
+            console.warn("WebSocketが切断されました。自動再接続します...");
+            if (isTranslatingPhoto) {
+                setTranslationLoadingState(false);
+            }
+            scheduleWsReconnect();
+        };
+
+        ws.onerror = (err) => {
+            console.error("WebSocketエラー:", err);
+            try { ws.close(); } catch (e) {}
+        };
+    }
+
+    function scheduleWsReconnect() {
+        if (wsReconnectTimer) return;
+        wsReconnectTimer = setTimeout(() => {
+            wsReconnectTimer = null;
+            wsReconnectDelay = Math.min(Math.round(wsReconnectDelay * 1.5), WS_MAX_RECONNECT_DELAY);
+            connectWebSocket();
+        }, wsReconnectDelay);
+    }
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && (!ws || ws.readyState === WebSocket.CLOSED)) {
+            wsReconnectDelay = 1000;
+            connectWebSocket();
+        }
+    });
+
+    window.addEventListener('online', () => {
+        if (!ws || ws.readyState === WebSocket.CLOSED) {
+            wsReconnectDelay = 1000;
+            connectWebSocket();
+        }
+    });
 
     /* =========================================================================
        iPhone Safari 音声出力・マイク競合対策（初回1タップ解除 ＋ 候補読み上げ中割り込み対応）
@@ -936,7 +1005,7 @@
                 dangerCard.className = "hud-card";
             }
 
-            tagsContainer.innerHTML = "";
+            tagsContainer.textContent = "";
             detectedObjects.forEach(obj => {
                 const tag = document.createElement('span');
                 const lv = obj.danger_level;
@@ -950,7 +1019,7 @@
                     tag.style.color = "#ffea00";
                 }
                 const lvPrefix = lv > 0 ? `[Lv.${lv}] ` : "";
-                tag.innerText = `${lvPrefix}${obj.label} (${Math.round(obj.score * 100)}%)`;
+                tag.textContent = `${lvPrefix}${obj.label} (${Math.round(obj.score * 100)}%)`;
                 tagsContainer.appendChild(tag);
             });
         });
@@ -1117,12 +1186,6 @@
     let detailsTarget = "";
     let wakeResetDone = false;
 
-    let latestTranslatedText = "";
-    let latestOriginalText = "";
-    let isTranslatingPhoto = false;
-    let lastPhotoTriggerTime = 0;
-    let lastSentImageSignature = "";
-
     let currentRoute = [];
     let lastBearing = 0;
     let smoothBearing = null;
@@ -1278,11 +1341,11 @@
         document.getElementById('navMsg').innerText = "";
         document.getElementById('navArrow').innerText = "";
         document.getElementById('candidateList').classList.add('hide-mode');
-        document.getElementById('candidateList').innerHTML = "";
+        document.getElementById('candidateList').textContent = "";
     }
 
     function sendResetToServer() {
-        if (ws.readyState === WebSocket.OPEN && currentLat !== null && currentLon !== null) {
+        if (ws && ws.readyState === WebSocket.OPEN && currentLat !== null && currentLon !== null) {
             ws.send(JSON.stringify({
                 image: null,
                 lat: currentLat,
@@ -1513,7 +1576,7 @@
         document.getElementById('destDisplay').innerText = currentDestination;
         speakText(`${cleanItemName} への案内を開始します。`);
         
-        if (ws.readyState === WebSocket.OPEN && currentLat !== null && currentLon !== null) {
+        if (ws && ws.readyState === WebSocket.OPEN && currentLat !== null && currentLon !== null) {
             ws.send(JSON.stringify({
                 image: null,
                 lat: currentLat,
@@ -1527,20 +1590,32 @@
         }
     }
 
+    /* SEC-01: innerHTML を廃止し createElement + textContent で XSS 対策 */
     function renderCandidates(candidates) {
         currentCandidates = candidates;
         const listEl = document.getElementById('candidateList');
-        listEl.innerHTML = "";
+        listEl.textContent = "";
         candidates.forEach(item => {
             const cleanName = removeSpaces(item.name);
             const div = document.createElement('div');
             div.className = 'candidate-item';
-            div.onclick = () => selectCandidate({ ...item, name: cleanName });
-            div.innerHTML = `
-                <div class="candidate-id">${item.id}</div>
-                <div class="candidate-name">${cleanName}</div>
-                <div class="candidate-dist">約${item.distance_str}</div>
-            `;
+            div.addEventListener('click', () => selectCandidate({ ...item, name: cleanName }));
+
+            const idEl = document.createElement('div');
+            idEl.className = 'candidate-id';
+            idEl.textContent = String(item.id ?? "");
+
+            const nameEl = document.createElement('div');
+            nameEl.className = 'candidate-name';
+            nameEl.textContent = cleanName;
+
+            const distEl = document.createElement('div');
+            distEl.className = 'candidate-dist';
+            distEl.textContent = `約${item.distance_str ?? ""}`;
+
+            div.appendChild(idEl);
+            div.appendChild(nameEl);
+            div.appendChild(distEl);
             listEl.appendChild(div);
         });
         listEl.classList.remove('hide-mode');
@@ -1696,7 +1771,7 @@
             setNavMode(true);
             speakText(`${inputVal} を検索しています。少々お待ちください。`);
 
-            if (ws.readyState === WebSocket.OPEN) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
                 ws.send(JSON.stringify({
                     image: null,
                     lat: currentLat,
@@ -1946,21 +2021,34 @@
             }, 800);
         });
 
+    /* ERR-03: 翻訳中フラグのタイムアウト自動解除 */
     function setTranslationLoadingState(loading) {
+        if (translateTimeoutTimer) {
+            clearTimeout(translateTimeoutTimer);
+            translateTimeoutTimer = null;
+        }
         isTranslatingPhoto = loading;
         if (loading) {
             ['startTransMsg', 'navTransMsg'].forEach(id => {
                 document.getElementById(id).innerText = "翻訳しています...";
             });
             ['startTransTags', 'navTransTags'].forEach(id => {
-                document.getElementById(id).innerHTML = "";
+                document.getElementById(id).textContent = "";
             });
+            translateTimeoutTimer = setTimeout(() => {
+                if (isTranslatingPhoto) {
+                    isTranslatingPhoto = false;
+                    translateTimeoutTimer = null;
+                    updateTranslationCards("翻訳がタイムアウトしました", "");
+                    speakText("翻訳がタイムアウトしました。もう一度お試しください。");
+                }
+            }, TRANSLATE_TIMEOUT_MS);
         }
     }
 
     async function captureAndTranslate() {
         if (isTranslatingPhoto) return;
-        if (ws.readyState !== WebSocket.OPEN) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
             speakText("サーバーに接続されていません。");
             return;
         }
@@ -2013,15 +2101,21 @@
         lastSentImageSignature = `${hiResImage.length}_${hiResImage.slice(-64)}`;
         setTranslationLoadingState(true);
 
-        ws.send(JSON.stringify({
-            translate_photo: true,
-            image: hiResImage,
-            epoch: navEpoch
-        }));
+        try {
+            ws.send(JSON.stringify({
+                translate_photo: true,
+                image: hiResImage,
+                epoch: navEpoch
+            }));
+        } catch (e) {
+            setTranslationLoadingState(false);
+            updateTranslationCards("送信に失敗しました", "");
+            speakText("送信に失敗しました。");
+        }
     }
 
     setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN && currentLat !== null && currentLon !== null) {
+        if (ws && ws.readyState === WebSocket.OPEN && currentLat !== null && currentLon !== null) {
             ws.send(JSON.stringify({
                 image: null,
                 lat: currentLat,
@@ -2102,7 +2196,7 @@
             if (w.found && w.cleaned) {
                 cand = w.cleaned;
             } else {
-                cand = txt.substring(prefixLen).replace(/^[,，、。.\s\u3000\u00A0\u2000-\u200B\uFEFF]+/, '').trim();
+                cand = txt.substring(prefixLen).replace(/^[,，、。.\s\u3000\u00A0\u2000-\u200B\uFEFF！？!?]+/, '').trim();
             }
             if (!cand) continue;
             const k = removeSpaces(extractKeyword(cand));
@@ -2368,7 +2462,7 @@
 
             if (lowerText.includes("詳しく教えて") || lowerText.includes("位置について") || lowerText.includes("ここについて")) {
                 speakText("詳細情報を調べています。少々お待ちください。");
-                if (ws.readyState === WebSocket.OPEN && currentLat !== null && currentLon !== null) {
+                if (ws && ws.readyState === WebSocket.OPEN && currentLat !== null && currentLon !== null) {
                     ws.send(JSON.stringify({
                         ask_details: true,
                         destination: detailsTarget,
@@ -2403,7 +2497,7 @@
                 
                 speakText("検索しています。少々お待ちください。");
 
-                if (ws.readyState === WebSocket.OPEN) {
+                if (ws && ws.readyState === WebSocket.OPEN) {
                     ws.send(JSON.stringify({
                         image: null,
                         lat: currentLat,
@@ -2485,17 +2579,17 @@
         });
         ['startTransTags', 'navTransTags'].forEach(id => {
             const container = document.getElementById(id);
-            container.innerHTML = "";
+            container.textContent = "";
             if (original) {
                 const tag = document.createElement('span');
                 tag.className = 'hud-tag';
-                tag.innerText = `原文: ${original}`;
+                tag.textContent = `原文: ${original}`;
                 container.appendChild(tag);
             }
         });
     }
 
-    ws.onmessage = (event) => {
+    function handleWsMessage(event) {
         const data = JSON.parse(event.data);
 
         if (data.epoch !== undefined && data.epoch !== navEpoch) {
@@ -2566,7 +2660,7 @@
                 lastSpokenText = data.speech_msg;
             }
         }
-    };
+    }
 
     function speakText(text, options = {}) {
         if (!('speechSynthesis' in window) || !text) return;
@@ -2618,6 +2712,9 @@
             window.speechSynthesis.speak(utterance);
         }, 50);
     }
+
+    // 初回 WebSocket 接続
+    connectWebSocket();
 </script>
 </body>
 </html>
