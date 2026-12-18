@@ -259,7 +259,6 @@
             text-shadow: 0 0 10px rgba(255, 42, 109, 0.8);
         }
 
-        /* 翻訳結果は行数制限を解除し、長文でも枠内でスクロールして全文読めるようにする */
         #startTransMsg, #navTransMsg {
             display: block;
             -webkit-line-clamp: unset;
@@ -270,7 +269,6 @@
             line-height: 1.35;
         }
 
-        /* 接近度プログレスゲージ */
         .proximity-bar-wrap {
             width: 100%;
             height: 6px;
@@ -312,7 +310,6 @@
             font-weight: bold;
         }
 
-        /* ナビダッシュボード：左（進行・目的地・フル幅ミニマップ） / 右（障害物・翻訳） */
         .nav-dashboard {
             flex: 1;
             min-width: 0;
@@ -402,7 +399,6 @@
             flex-shrink: 0;
         }
 
-        /* ナビマップステージ（通常: マップ全幅 / 選択中詳細: 詳細のみ / 案内中詳細: マップ半分＋詳細半分） */
         .ar-nav-stage {
             flex: 1 1 120px;
             min-width: 0;
@@ -482,7 +478,6 @@
             word-break: break-word;
         }
 
-        /* ミニマップラッパー ＋ 航空写真切替ボタン */
         .map-wrapper {
             position: relative;
             width: 100%;
@@ -526,7 +521,6 @@
             border-color: #fff;
         }
 
-        /* 現在地マーカー（矢印なし・シンプルドット） */
         .user-marker {
             width: 18px;
             height: 18px;
@@ -536,7 +530,6 @@
             box-shadow: 0 0 10px rgba(66, 133, 244, 0.9), 0 2px 5px rgba(0, 0, 0, 0.45);
         }
 
-        /* 候補カードリスト（2列グリッドで縦幅を節約） */
         .candidate-card-list {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -594,7 +587,6 @@
 
         .hide-mode { display: none !important; }
 
-        /* 初回音声ロック解除用スタートオーバーレイ */
         .start-overlay {
             position: fixed;
             inset: 0;
@@ -623,9 +615,6 @@
             font-size: 0.85rem;
         }
 
-        /* =========================================================================
-           強制横画面ロック（iPhone縦持ち時は画面全体を270度回転させて横画面固定）
-           ========================================================================= */
         @media screen and (orientation: portrait) {
             html, body {
                 width: 100dvh !important;
@@ -640,7 +629,6 @@
                 transform: rotate(270deg) !important;
                 padding: 4px !important;
             }
-            /* 鏡像反転モードと270度回転の両立 */
             body.mirror-x { transform: rotate(270deg) scaleX(-1) !important; }
             body.mirror-y { transform: rotate(270deg) scaleY(-1) !important; }
             body.mirror-xy { transform: rotate(270deg) scale(-1, -1) !important; }
@@ -663,7 +651,6 @@
     </div>
 
     <div class="start-dashboard" id="startDashboard">
-        <!-- 左側：特大デジタル時計＆日付・天気 -->
         <div class="time-widget">
             <div class="digital-time-row">
                 <span id="digitalClockMain">10:11</span>
@@ -675,10 +662,8 @@
             </div>
         </div>
 
-        <!-- 中央：前方視界確保用透過スペース -->
         <div></div>
 
-        <!-- 右側：障害物検知＆カメラ翻訳カード -->
         <div class="hud-column">
             <div class="hud-card" id="startDangerCard">
                 <div class="hud-title">
@@ -700,7 +685,6 @@
     </div>
 
     <div class="nav-dashboard hide-mode" id="navDashboard">
-        <!-- 左カラム：進行方向＋目的地＋ミニマップ（＋詳細情報パネル） -->
         <div class="hud-column">
             <div class="nav-banner hide-mode" id="navBanner">
                 <div class="nav-arrow-icon" id="navArrow"></div>
@@ -723,7 +707,6 @@
                 </div>
             </div>
 
-            <!-- フル幅ミニマップステージ（詳細表示時は全幅置換または半分分割） -->
             <div class="ar-nav-stage" id="arNavStage">
                 <div class="map-wrapper">
                     <button class="map-aerial-btn" id="aerialToggleBtn" onclick="toggleAerialPhoto()" title="ミニマップの航空写真表示を切り替え">航空写真: OFF</button>
@@ -739,7 +722,6 @@
             </div>
         </div>
 
-        <!-- 右カラム：障害物検知＋カメラ翻訳 -->
         <div class="hud-column">
             <div class="hud-card" id="navDangerCard">
                 <div class="hud-title">
@@ -766,9 +748,6 @@
 <canvas id="flowCanvas"></canvas>
 
 <script>
-    /* =========================================================================
-       WebSocket 自動再接続（ERR-02）
-       ========================================================================= */
     let ws = null;
     let wsReconnectTimer = null;
     let wsReconnectDelay = 1000;
@@ -782,7 +761,6 @@
     let lastPhotoTriggerTime = 0;
     let lastSentImageSignature = "";
 
-    /* 接続状態の表示 */
     let connBannerEl = null;
     let wsLostSpeechTimer = null;
     let wsLostAnnounced = false;
@@ -876,9 +854,6 @@
         }
     });
 
-    /* =========================================================================
-       iPhone Safari 音声出力・マイク競合対策
-       ========================================================================= */
     let jaVoice = null;
     let isSpeechUnlocked = false;
     let isCameraReadyForMic = false;
@@ -962,9 +937,6 @@
     window.addEventListener('pointerdown', () => unlockIosAudioAndSpeech(false));
     window.addEventListener('touchstart', () => unlockIosAudioAndSpeech(false), { passive: true });
 
-    /* =========================================================================
-       近接警報システム
-       ========================================================================= */
     let alarmEnabled = true;
     let audioCtx = null;
     let currentProximityLevel = 0.0;
@@ -1072,9 +1044,6 @@
         }
     }, 50);
 
-    /* =========================================================================
-       スマホブラウザ内AI物体検知（TensorFlow.js + COCO-SSD）
-       ========================================================================= */
     let cocoModel = null;
     let isDetectingLocal = false;
 
@@ -1251,9 +1220,6 @@
         }, 250);
     }
 
-    /* =========================================================================
-       プロジェクター斜め投影用の鏡像反転切り替え
-       ========================================================================= */
     const MIRROR_MODES = [
         { cls: "", label: "投影: 通常" },
         { cls: "mirror-x", label: "投影: 左右反転" },
@@ -1275,7 +1241,6 @@
     }
     applyMirrorMode();
 
-    /* 現在地・状態管理 */
     let currentLat = null;
     let currentLon = null;
     let prevGpsLat = null;
@@ -1429,9 +1394,6 @@
         }
     }
 
-    /* =========================================================================
-       詳細情報パネル制御（選択中=マップ全体 / 案内中=マップ半分分割）
-       ========================================================================= */
     function showDetailPanel(title, bodyText, mode) {
         const stage = document.getElementById('arNavStage');
         const titleEl = document.getElementById('detailTitle');
@@ -1487,6 +1449,16 @@
             return;
         }
 
+        // 案内中や候補一覧で表示している距離をそのまま引き継ぐ
+        let passedDistStr = "";
+        if (targetItem && targetItem.distance_str) {
+            passedDistStr = String(targetItem.distance_str);
+        } else if (isConfirmed) {
+            const navMsgText = document.getElementById('navMsg')?.innerText || "";
+            const m = navMsgText.match(/約([0-9.]+(?:m|km))/);
+            if (m) passedDistStr = m[1];
+        }
+
         detailsTarget = targetName;
         showDetailPanel(targetName, "詳細情報を調べています...", mode);
         speakText(`${targetName} の詳細情報を調べています。`, { allowBargeIn: mode === 'full' });
@@ -1498,6 +1470,7 @@
             lon: targetLon,
             current_lat: currentLat,
             current_lon: currentLon,
+            distance_str: passedDistStr,
             detail_mode: mode,
             epoch: navEpoch
         }));
@@ -1605,9 +1578,6 @@
         }
     }
 
-    /* =========================================================================
-       ミニマップ（Googleマップ風 ベクター地図 ＋ 国土地理院 航空写真切り替え）
-       ========================================================================= */
     let isAerialPhotoOn = localStorage.getItem('arAerialPhotoOn') === 'true';
 
     const map = new maplibregl.Map({
@@ -1788,7 +1758,6 @@
         }
     }
 
-    /* SEC-01: innerHTML を廃止し createElement + textContent で XSS 対策 */
     function renderCandidates(candidates) {
         currentCandidates = candidates;
         const listEl = document.getElementById('candidateList');
@@ -2219,7 +2188,6 @@
             }, 800);
         });
 
-    /* ERR-03: 翻訳中フラグのタイムアウト自動解除 */
     function setTranslationLoadingState(loading) {
         if (translateTimeoutTimer) {
             clearTimeout(translateTimeoutTimer);
@@ -2430,7 +2398,6 @@
         return 0;
     }
 
-    /* 「1について教えて」「一番詳しく」「2の詳細」などを判定 */
     function parseCandidateDetailNumber(normalizedText) {
         if (!normalizedText) return 0;
         const isDetailIntent =
@@ -2562,9 +2529,6 @@
         return null;
     }
 
-    /* =========================================================================
-       音声認識エンジン
-       ========================================================================= */
     let isRecognizing = false;
     let micRestartTimer = null;
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2613,24 +2577,26 @@
                 rawText = rawText.replace(lastSpokenText, "").trim();
             }
 
-            // 候補選択中の即時判定（番号選択 / 詳細質問）
+            // 候補選択中の判定（話し終わってから「詳細質問」を優先し、その後に「番号選択」）
             if (currentCandidates.length > 0 && !isConfirmed) {
-                const quickDetailId = matchCandidateDetailFromSpeech(rawText, lastResult);
-                if (quickDetailId && isFinal) {
-                    const found = currentCandidates.find(c => c.id === quickDetailId);
-                    if (found) {
-                        stopSpeaking();
-                        requestPlaceDetails(found, 'full');
-                        return;
+                if (isFinal) {
+                    const quickDetailId = matchCandidateDetailFromSpeech(rawText, lastResult);
+                    if (quickDetailId) {
+                        const found = currentCandidates.find(c => c.id === quickDetailId);
+                        if (found) {
+                            stopSpeaking();
+                            requestPlaceDetails(found, 'full');
+                            return;
+                        }
                     }
-                }
-                const quickId = matchCandidateFromSpeech(rawText, lastResult);
-                if (quickId) {
-                    const found = currentCandidates.find(c => c.id === quickId);
-                    if (found) {
-                        stopSpeaking();
-                        selectCandidate(found);
-                        return;
+                    const quickId = matchCandidateFromSpeech(rawText, lastResult);
+                    if (quickId) {
+                        const found = currentCandidates.find(c => c.id === quickId);
+                        if (found) {
+                            stopSpeaking();
+                            selectCandidate(found);
+                            return;
+                        }
                     }
                 }
                 if (isSpeakingCandidateList) {
@@ -2690,7 +2656,6 @@
             if (!isFinal) return;
             wakeResetDone = false;
 
-            // 1. 候補選択中の「1について教えて」など
             if (currentCandidates.length > 0 && !isConfirmed) {
                 const detailId = matchCandidateDetailFromSpeech(rawText, lastResult);
                 if (detailId) {
@@ -2703,7 +2668,6 @@
                 }
             }
 
-            // 2. 案内中の「詳しく教えて」など（案内継続＋半分分割）
             if (isNavActive && isConfirmed && isDetailCmd) {
                 requestPlaceDetails(
                     confirmedSelection || { name: currentDestination, lat: currentDestLat, lon: currentDestLon },
@@ -2712,7 +2676,6 @@
                 return;
             }
 
-            // 3. 閉じるコマンド
             if (isCloseCmd) {
                 hideDetailPanel();
                 speakText("詳細情報を閉じました。");
@@ -3031,8 +2994,8 @@
         }, 50);
     }
 
-    // 初回 WebSocket 接続
     connectWebSocket();
 </script>
 </body>
 </html>
+```[cite: 7]
