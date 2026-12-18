@@ -399,7 +399,8 @@ def search_destination_via_yahoo(keyword: str, lat: float, lon: float,
 
 
 def fetch_place_details(place_name: str, lat: float, lon: float,
-                        cur_lat=None, cur_lon=None) -> tuple[str, str]:
+                        cur_lat=None, cur_lon=None,
+                        override_dist_str: str = "") -> tuple[str, str]:
     """Yahoo!ローカルサーチ＋Geminiで店舗・施設の詳細情報（画面表示用, 音声用）を生成する"""
     place_name = (place_name or "現在地").strip()
     address = ""
@@ -407,7 +408,11 @@ def fetch_place_details(place_name: str, lat: float, lon: float,
     genre_str = ""
     dist_str = ""
 
-    if cur_lat is not None and cur_lon is not None:
+    # 案内中や候補一覧から渡された距離文字列があればそれを優先して揃える
+    if override_dist_str:
+        clean_dist = str(override_dist_str).strip()
+        dist_str = clean_dist if clean_dist.startswith("約") else f"約{clean_dist}"
+    elif cur_lat is not None and cur_lon is not None:
         try:
             d = calculate_distance_meters(float(cur_lat), float(cur_lon), float(lat), float(lon))
             if d >= 5:
@@ -687,8 +692,9 @@ async def websocket_endpoint(websocket: WebSocket):
                 detail_mode = data.get("detail_mode", "split" if is_confirmed else "full")
                 cur_lat = data.get("current_lat", lat)
                 cur_lon = data.get("current_lon", lon)
+                override_dist = str(data.get("distance_str", "") or "")
                 detail_text, speech_msg = await asyncio.to_thread(
-                    fetch_place_details, target_place, lat, lon, cur_lat, cur_lon
+                    fetch_place_details, target_place, lat, lon, cur_lat, cur_lon, override_dist
                 )
                 try:
                     await websocket.send_text(json.dumps({
@@ -849,3 +855,6 @@ async def websocket_endpoint(websocket: WebSocket):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), ws_max_size=MAX_WS_MESSAGE_CHARS)
+```[cite: 7]
+
+変更点は `fetch_place_details` への `override_dist_str: str = ""` 追加（と `if override_dist_str:` の優先分岐）および、`websocket_endpoint` の `if ask_details:` 内で `override_dist = str(data.get("distance_str", "") or "")` を渡している2箇所のみです[cite: 7]。
