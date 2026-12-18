@@ -1455,8 +1455,12 @@
             passedDistStr = String(targetItem.distance_str);
         } else if (isConfirmed) {
             const navMsgText = document.getElementById('navMsg')?.innerText || "";
-            const m = navMsgText.match(/約([0-9.]+(?:m|km))/);
-            if (m) passedDistStr = m[1];
+            // 「約」の有無、スペース、m/km/メートル/キロ すべてに対応
+            const m = navMsgText.match(/(?:約|あと|残り)?\s*([0-9]+(?:\.[0-9]+)?)\s*(km|m|キロ|メートル)/i);
+            if (m) {
+                const unit = m[2].toLowerCase() === "キロ" ? "km" : (m[2] === "メートル" ? "m" : m[2].toLowerCase());
+                passedDistStr = `${m[1]}${unit}`;
+            }
         }
 
         detailsTarget = targetName;
