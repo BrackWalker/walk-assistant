@@ -2573,6 +2573,7 @@
                 rawText = rawText.replace(lastSpokenText, "").trim();
             }
 
+            // 候補選択中の判定（話し終わってから「詳細質問」を優先し、その後に「番号選択」）
             if (currentCandidates.length > 0 && !isConfirmed) {
                 if (isFinal) {
                     const quickDetailId = matchCandidateDetailFromSpeech(rawText, lastResult);
@@ -2993,3 +2994,4 @@
 </script>
 </body>
 </html>
+```[cite: 10]
