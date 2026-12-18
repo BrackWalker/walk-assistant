@@ -1,857 +1,539 @@
 import os
-import sys
+import json
+import math
 import time
 import base64
-import json
-import logging
 import asyncio
-import re
-import math
 import difflib
-from functools import lru_cache
-from concurrent.futures import ThreadPoolExecutor
+import re
+from io import BytesIO
+from typing import Optional
 
-import cv2
 import requests
-import numpy as np
+from PIL import Image
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
-
-if sys.platform == "win32":
-    from asyncio.proactor_events import _ProactorBasePipeTransport
-    _old_call_connection_lost = _ProactorBasePipeTransport._call_connection_lost
-
-    def _silenced_call_connection_lost(self, exc=None):
-        try:
-            _old_call_connection_lost(self, exc)
-        except (ConnectionResetError, OSError):
-            pass
-
-    _ProactorBasePipeTransport._call_connection_lost = _silenced_call_connection_lost
+from fastapi.responses import FileResponse
+from fastapi.middleware.cors import CORSMiddleware
+import uvicorn
 
 try:
-    from janome.tokenizer import Tokenizer
-    tokenizer = Tokenizer()
+    from google import genai
+    from google.genai import types
 except ImportError:
-    tokenizer = None
+    genai = None
+    types = None
 
-try:
-    import pykakasi
-    kakasi = pykakasi.kakasi()
-except ImportError:
-    kakasi = None
-
-# SEC-02: 環境変数から読み込み（コード内に直書きしない）
-YAHOO_CLIENT_ID = os.environ.get("YAHOO_CLIENT_ID", "")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-STORE_KEYWORDS = ["店", "歯科", "クリニック", "医院", "病院", "カーブス", "ビル", "サロン", "スクール", "教室", "薬局", "駐車場"]
+GOOGLE_MAPS_API_KEY = os.environ.get("GOOGLE_MAPS_API_KEY", "")
+OPENWEATHER_API_KEY = os.environ.get("OPENWEATHER_API_KEY", "")
 
-DEFAULT_LAT = 33.2382
-DEFAULT_LON = 131.6126
-REROUTE_DISTANCE_M = 15.0
-MAX_WS_MESSAGE_CHARS = 2_000_000
-TRANSLATE_MIN_INTERVAL_S = 3.0
-MAX_VARIANTS = 5
-KANA_ONLY_RE = re.compile(r"^[ぁ-ゖァ-ヺー]+$")
-
-try:
-    from detector_module_2 import detect_objects
-except ImportError:
-    try:
-        from detector_module import detect_objects
-    except ImportError:
-        def detect_objects(frame):
-            return {"objects": [], "warning_msg": None}
-
-try:
-    from 翻訳こんにゃく import translate_image_text, FASTEST_MODEL as GEMINI_MODEL, _session as GEMINI_SESSION
-except ImportError:
-    GEMINI_MODEL = "gemini-2.5-flash-lite"
-    GEMINI_SESSION = None
-    def translate_image_text(frame):
-        return {"original_text": "", "translated_text": "", "display_msg": "テキストは検出されませんでした"}
-
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("server")
-
-if not YAHOO_CLIENT_ID:
-    logger.warning("環境変数 YAHOO_CLIENT_ID が設定されていません。目的地検索が無効になります。")
+gemini_client = genai.Client(api_key=GEMINI_API_KEY) if (genai and GEMINI_API_KEY) else None
 
 app = FastAPI()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+HTML_FILE = "index (1)_2.html"
+if not os.path.exists(HTML_FILE):
+    for candidate in ["index.html", "index (1).html", "index_2.html"]:
+        if os.path.exists(candidate):
+            HTML_FILE = candidate
+            break
 
 
 @app.get("/")
-async def get():
-    if os.path.exists("index.html"):
-        with open("index.html", "r", encoding="utf-8") as f:
-            return HTMLResponse(content=f.read())
-    return HTMLResponse(content="<h1>エラー: index.htmlが見つかりません。</h1>", status_code=404)
+async def get_index():
+    if os.path.exists(HTML_FILE):
+        return FileResponse(HTML_FILE)
+    return {"error": f"{HTML_FILE} not found"}
 
 
-def is_abstract_search(raw_text: str) -> bool:
-    if not raw_text:
-        return False
-    abstract_keywords = ["近く", "ちかく", "周辺", "しゅうへん", "このあたり", "この辺", "おすすめ", "人気", "ラーメン", "カフェ", "コンビニ", "ファミレス", "居酒屋"]
-    return any(kw in raw_text for kw in abstract_keywords)
+def haversine_m(lat1, lon1, lat2, lon2):
+    R = 6371000.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-WAKE_WORD_PATTERNS = [
-    r"hey\s*beki", r"ヘイ\s*ベキ", r"ヘイベキ", r"ヘイビー", r"ヘビキ",
-    r"hey", r"beki", r"ベキ", r"ヘイ", r"へいべき", r"べき", r"へい",
-]
-
-NOISE_PHRASE_PATTERNS = [
-    r"近くの", r"ちかくの", r"周辺の", r"しゅうへんの", r"このあたりの", r"この辺の",
-    r"おすすめの", r"人気の", r"美味しい", r"おいしい",
-    r"に案内して", r"へ案内して", r"案内して", r"に行きたい", r"へ行きたい", r"行きたい",
-    r"にナビして", r"へナビして", r"ナビして", r"探して", r"教えて",
-    r"につれていって", r"へつれていって", r"つれていって",
-    r"に連れて行って", r"へ連れて行って", r"連れて行って",
-]
+def format_distance(meters: float) -> str:
+    if meters < 1000:
+        return f"{int(round(meters))}m"
+    return f"{meters / 1000.0:.1f}km"
 
 
-def clean_noise_strictly(raw_text: str) -> str:
-    if not raw_text or not isinstance(raw_text, str):
-        return ""
-    text = raw_text.strip()
-    text = re.sub(r"[\(（][^\)）]*[\)）]", "", text)
-    before_noise = text
-
-    for p in WAKE_WORD_PATTERNS:
-        text = re.sub(r"^[\s,，、.]*" + p, "", text, flags=re.IGNORECASE)
-    for p in NOISE_PHRASE_PATTERNS:
-        text = re.sub(p, "", text)
-
-    if text != before_noise:
-        text = re.sub(r"^[にへとをがの\s,，、.]+", "", text)
-        text = re.sub(r"[にへとをがの\s,，、.]+$", "", text)
-
-    return text.strip()
+def remove_spaces(s: str) -> str:
+    return re.sub(r"[\s\u3000]+", "", str(s or "")).strip()
 
 
-def katakana_to_hiragana(text: str) -> str:
-    res = []
-    for char in text:
-        code = ord(char)
-        if 0x30A1 <= code <= 0x30F6:
-            res.append(chr(code - 0x60))
-        else:
-            res.append(char)
-    return "".join(res)
+def translate_image_with_gemini(image_data_url: str):
+    if not gemini_client:
+        return {
+            "error": True,
+            "translated_text": "GEMINI_API_KEYが設定されていません。",
+            "original_text": ""
+        }
+    try:
+        header, encoded = image_data_url.split(",", 1) if "," in image_data_url else ("", image_data_url)
+        img_bytes = base64.b64decode(encoded)
+        img = Image.open(BytesIO(img_bytes)).convert("RGB")
+
+        prompt = (
+            "この画像に写っている文字（看板・案内・メニュー・標識など）を読み取り、"
+            "自然な日本語に翻訳してください。\n"
+            "必ず以下のJSON形式のみで返答してください：\n"
+            '{"original_text": "元の文字", "translated_text": "日本語訳"}\n'
+            "文字が見当たらない場合は両方とも空文字にしてください。"
+        )
+
+        resp = gemini_client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=[prompt, img],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.1,
+            ) if types else None
+        )
+        raw = (resp.text or "").strip()
+        raw = re.sub(r"^```json\s*|\s*```$", "", raw, flags=re.IGNORECASE).strip()
+        parsed = json.loads(raw)
+        return {
+            "error": False,
+            "original_text": str(parsed.get("original_text", "")).strip(),
+            "translated_text": str(parsed.get("translated_text", "")).strip(),
+        }
+    except Exception as e:
+        print(f"translate_image_with_gemini error: {e}")
+        return {
+            "error": True,
+            "translated_text": "翻訳中にエラーが発生しました。",
+            "original_text": ""
+        }
 
 
-@lru_cache(maxsize=4096)
-def to_hiragana_generic(text: str) -> str:
-    if not text:
-        return text
+def search_places_candidates(keyword: str, lat: float, lon: float, alternatives: Optional[list] = None):
+    queries = [keyword]
+    if alternatives:
+        for a in alternatives:
+            ca = remove_spaces(a)
+            if ca and ca not in queries:
+                queries.append(ca)
 
-    if tokenizer:
-        try:
-            tokens = tokenizer.tokenize(text)
-            readings = []
-            for t in tokens:
-                r = t.reading
-                if r == '*':
-                    r = t.surface
-                readings.append(r)
-            katakana_str = "".join(readings)
-            return katakana_to_hiragana(katakana_str)
-        except Exception:
-            pass
-
-    if kakasi:
-        try:
-            result = kakasi.convert(text)
-            return "".join([item['hira'] for item in result])
-        except Exception:
-            pass
-
-    return katakana_to_hiragana(text)
-
-
-def reading_of(text: str) -> str:
-    compact = re.sub(r"[\s ・]", "", text or "")
-    if not compact:
-        return ""
-    if KANA_ONLY_RE.match(compact):
-        return katakana_to_hiragana(compact)
-    return to_hiragana_generic(compact)
-
-
-def build_query_variants(keyword: str, alternatives=None) -> list:
-    variants = []
-    for t in [keyword] + list(alternatives or []):
-        if not isinstance(t, str):
-            continue
-        c = clean_noise_strictly(t) or t.strip()
-        if c and c not in variants:
-            variants.append(c)
-    return variants[:MAX_VARIANTS]
-
-
-def calculate_distance_meters(lat1, lon1, lat2, lon2):
-    R = 6371000
-    phi1 = math.radians(lat1)
-    phi2 = math.radians(lat2)
-    delta_phi = math.radians(lat2 - lat1)
-    delta_lambda = math.radians(lon2 - lon1)
-    a = math.sin(delta_phi / 2)**2 + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2)**2
-    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-    return R * c
-
-
-def deduplicate_candidates(candidates):
-    unique_candidates = []
+    candidates = []
     seen_names = set()
 
-    for c in candidates:
-        name = c["name"].strip()
-        if name in seen_names:
-            continue
+    if GOOGLE_MAPS_API_KEY:
+        for q in queries:
+            try:
+                url = "https://maps.googleapis.com/maps/api/place/textsearch/json"
+                params = {
+                    "query": q,
+                    "location": f"{lat},{lon}",
+                    "radius": 3000,
+                    "language": "ja",
+                    "key": GOOGLE_MAPS_API_KEY,
+                }
+                r = requests.get(url, params=params, timeout=6)
+                if r.status_code != 200:
+                    continue
+                data = r.json()
+                for place in data.get("results", []):
+                    name = remove_spaces(place.get("name", ""))
+                    loc = place.get("geometry", {}).get("location", {})
+                    plat = loc.get("lat")
+                    plon = loc.get("lng")
+                    if not name or plat is None or plon is None:
+                        continue
+                    if name in seen_names:
+                        continue
+                    seen_names.add(name)
+                    dist = haversine_m(lat, lon, plat, plon)
+                    candidates.append({
+                        "name": name,
+                        "lat": float(plat),
+                        "lon": float(plon),
+                        "distance_m": dist,
+                        "distance_str": format_distance(dist),
+                        "place_id": place.get("place_id", ""),
+                    })
+                if len(candidates) >= 4:
+                    break
+            except Exception as e:
+                print(f"Google Places search error ({q}): {e}")
 
-        is_too_close = False
-        for uc in unique_candidates:
-            dist = calculate_distance_meters(c["lat"], c["lon"], uc["lat"], uc["lon"])
-            if dist < 150:
-                is_too_close = True
-                break
+    if not candidates:
+        for q in queries:
+            try:
+                url = "https://nominatim.openstreetmap.org/search"
+                params = {
+                    "q": q,
+                    "format": "jsonv2",
+                    "limit": 8,
+                    "accept-language": "ja",
+                    "viewbox": f"{lon-0.05},{lat+0.05},{lon+0.05},{lat-0.05}",
+                }
+                headers = {"User-Agent": "BekiWalkingAssistant/1.0"}
+                r = requests.get(url, params=params, headers=headers, timeout=6)
+                if r.status_code != 200:
+                    continue
+                for item in r.json():
+                    display = item.get("name") or item.get("display_name", "").split(",")[0]
+                    name = remove_spaces(display)
+                    plat = float(item["lat"])
+                    plon = float(item["lon"])
+                    if not name or name in seen_names:
+                        continue
+                    seen_names.add(name)
+                    dist = haversine_m(lat, lon, plat, plon)
+                    candidates.append({
+                        "name": name,
+                        "lat": plat,
+                        "lon": plon,
+                        "distance_m": dist,
+                        "distance_str": format_distance(dist),
+                        "place_id": "",
+                    })
+                if candidates:
+                    break
+            except Exception as e:
+                print(f"Nominatim search error ({q}): {e}")
 
-        if is_too_close:
-            continue
-
-        seen_names.add(name)
-        unique_candidates.append(c)
-
-    return unique_candidates
-
-
-def filter_candidates_by_intent(candidates, search_hira, raw_query=""):
-    if not candidates or not search_hira:
-        return candidates
-
-    is_station_query = search_hira.endswith("えき") or (raw_query or "").endswith("駅")
-
-    if not is_station_query:
-        return candidates
-
-    station_only_candidates = []
-    for c in candidates:
-        name = c["name"].strip()
-        has_store_word = any(kw in name for kw in STORE_KEYWORDS)
-        if not has_store_word:
-            station_only_candidates.append(c)
-
-    if station_only_candidates:
-        return station_only_candidates
-
-    return candidates
-
-
-def _match_factor(name_hira: str, search_hira: str) -> float:
-    norm_name_hira = re.sub(r'^(じぇーあーる|jr|JR|ＪＲ)\s*', '', name_hira).strip()
-    norm_search_hira = re.sub(r'^(じぇーあーる|jr|JR|ＪＲ)\s*', '', search_hira).strip()
-
-    len_diff = abs(len(name_hira) - len(search_hira))
-
-    if name_hira == search_hira or norm_name_hira == norm_search_hira:
-        return 0.0
-    if name_hira.startswith(search_hira) or norm_name_hira.startswith(norm_search_hira):
-        return 1.0 + (len_diff * 0.1)
-    if search_hira in name_hira or norm_search_hira in norm_name_hira:
-        if name_hira.endswith(search_hira) or norm_name_hira.endswith(norm_search_hira):
-            return 3.0 + (len_diff * 0.3)
-        return 6.0 + (len_diff * 0.5)
-    return 15.0 + len_diff
-
-
-def score_candidate(item, readings, hit_variants, cur_lat, cur_lon, is_abstract):
-    dist_km = calculate_distance_meters(cur_lat, cur_lon, item["lat"], item["lon"]) / 1000.0
-
-    if is_abstract:
-        return dist_km
-
-    name = item["name"].strip()
-    name_no_paren = re.sub(r"[\(（][^\)）]*[\)）]", "", name).strip()
-    name_reads = {reading_of(name)}
-    if name_no_paren:
-        name_reads.add(reading_of(name_no_paren))
-    yomi = item.get("yomi")
-    if yomi:
-        name_reads.add(katakana_to_hiragana(re.sub(r"[\s ・]", "", str(yomi))))
-    name_reads = [n for n in name_reads if n]
-
-    best = 99.0
-    for vi, r in enumerate(readings):
-        if not r:
-            continue
-        for nr in name_reads:
-            mf = _match_factor(nr, r)
-            ratio = difflib.SequenceMatcher(None, nr, r).ratio()
-            mf = min(mf, (1.0 - ratio) * 15.0)
-            if vi > 0:
-                mf += 0.5
-            best = min(best, mf)
-
-    bonus = 1.5 * (len(hit_variants) - 1)
-    return (dist_km * 0.2) + (best * 1.5) - bonus
+    candidates.sort(key=lambda x: x["distance_m"])
+    top = candidates[:4]
+    for idx, c in enumerate(top, start=1):
+        c["id"] = idx
+    return top
 
 
-def search_destination_via_yahoo(keyword: str, lat: float, lon: float,
-                                 is_abstract: bool = False, alternatives=None) -> tuple:
-    variants = build_query_variants(keyword, alternatives)
-    if not variants or not YAHOO_CLIENT_ID:
-        return [], keyword
+def decode_polyline(polyline_str: str):
+    index = 0
+    lat = 0
+    lng = 0
+    coordinates = []
+    changes = {'latitude': 0, 'longitude': 0}
 
-    primary = variants[0]
-    readings = [reading_of(v) for v in variants]
-    logger.info(f"Yahoo search variants: {list(zip(variants, readings))}")
-
-    url = "https://map.yahooapis.jp/search/local/V1/localSearch"
-    headers = {
-        "User-Agent": f"YahooAppID: {YAHOO_CLIENT_ID}",
-        "Client-Id": YAHOO_CLIENT_ID
-    }
-
-    def fetch_yahoo(query_text, extra_params=None):
-        params = {
-            "appid": YAHOO_CLIENT_ID,
-            "query": query_text,
-            "lat": lat,
-            "lon": lon,
-            "results": 10,
-            "output": "json"
-        }
-        if is_abstract:
-            params["dist"] = 5
-            params["sort"] = "dist"
-        if extra_params:
-            params.update(extra_params)
-        params = {k: v for k, v in params.items() if v is not None}
-
-        try:
-            res = requests.get(url, headers=headers, params=params, timeout=5.0)
-            if res.status_code == 200:
-                features = res.json().get("Feature", [])
-                results = []
-                for item in features:
-                    name = item.get("Name", "")
-                    coords_str = item.get("Geometry", {}).get("Coordinates", "")
-                    if name and coords_str:
-                        parts = coords_str.split(",")
-                        if len(parts) < 2:
-                            continue
-                        prop = item.get("Property")
-                        yomi = prop.get("Yomi", "") if isinstance(prop, dict) else ""
-                        results.append({
-                            "name": name,
-                            "lat": float(parts[1]),
-                            "lon": float(parts[0]),
-                            "yomi": yomi
-                        })
-                return results
+    while index < len(polyline_str):
+        for unit in ['latitude', 'longitude']:
+            shift = 0
+            result = 0
+            while True:
+                byte = ord(polyline_str[index]) - 63
+                index += 1
+                result |= (byte & 0x1f) << shift
+                shift += 5
+                if not byte >= 0x20:
+                    break
+            if result & 1:
+                changes[unit] = ~(result >> 1)
             else:
-                logger.warning(f"Yahoo Search HTTP {res.status_code}: {query_text}")
-        except requests.exceptions.Timeout:
-            logger.warning(f"Yahoo Search Timeout (5s): {query_text}")
-        except Exception as e:
-            logger.error(f"Yahoo Search Error: {e}")
-        return []
+                changes[unit] = result >> 1
 
-    jobs = []
-    seen_q = set()
-    for i, v in enumerate(variants):
-        for q in (readings[i], v):
-            if q and q not in seen_q:
-                seen_q.add(q)
-                jobs.append((i, q, None))
-    jobs = jobs[:8]
+        lat += changes['latitude']
+        lng += changes['longitude']
+        coordinates.append([lat / 100000.0, lng / 100000.0])
 
-    merged = {}
-
-    def run_jobs(job_list):
-        def _run(job):
-            return job[0], fetch_yahoo(job[1], job[2])
-        with ThreadPoolExecutor(max_workers=4) as ex:
-            for vi, items in ex.map(_run, job_list):
-                for it in items:
-                    key = (it["name"], round(it["lat"], 4), round(it["lon"], 4))
-                    if key not in merged:
-                        merged[key] = {"item": it, "hits": set()}
-                    merged[key]["hits"].add(vi)
-
-    run_jobs(jobs)
-
-    if not merged:
-        national = {"lat": None, "lon": None, "dist": None, "sort": None}
-        run_jobs([(i, q, national) for (i, q, _) in jobs[:3]])
-
-    entries = list(merged.values())
-    if not entries:
-        return [], primary
-
-    entries.sort(key=lambda e: score_candidate(e["item"], readings, e["hits"], lat, lon, is_abstract))
-    candidates = [e["item"] for e in entries]
-
-    intent_filtered = filter_candidates_by_intent(candidates, readings[0], primary)
-    unique_candidates = deduplicate_candidates(intent_filtered)
-
-    return unique_candidates, primary
+    return coordinates
 
 
-def fetch_place_details(place_name: str, lat: float, lon: float,
-                        cur_lat=None, cur_lon=None,
-                        override_dist_str: str = "") -> tuple[str, str]:
-    """Yahoo!ローカルサーチ＋Geminiで店舗・施設の詳細情報（画面表示用, 音声用）を生成する"""
-    place_name = (place_name or "現在地").strip()
-    address = ""
-    tel = ""
-    genre_str = ""
-    dist_str = ""
-
-    # 案内中や候補一覧から渡された距離文字列があればそれを優先して揃える
-    if override_dist_str:
-        clean_dist = str(override_dist_str).strip()
-        dist_str = clean_dist if clean_dist.startswith("約") else f"約{clean_dist}"
-    elif cur_lat is not None and cur_lon is not None:
+def fetch_walking_route(start_lat: float, start_lon: float, dest_lat: float, dest_lon: float):
+    if GOOGLE_MAPS_API_KEY:
         try:
-            d = calculate_distance_meters(float(cur_lat), float(cur_lon), float(lat), float(lon))
-            if d >= 5:
-                dist_str = f"約{int(d)}m" if d < 1000 else f"約{d/1000:.1f}km"
-        except Exception:
-            pass
-
-    if YAHOO_CLIENT_ID and place_name != "現在地":
-        try:
-            url = "https://map.yahooapis.jp/search/local/V1/localSearch"
-            headers = {
-                "User-Agent": f"YahooAppID: {YAHOO_CLIENT_ID}",
-                "Client-Id": YAHOO_CLIENT_ID
-            }
+            url = "https://maps.googleapis.com/maps/api/directions/json"
             params = {
-                "appid": YAHOO_CLIENT_ID,
-                "query": place_name,
-                "lat": lat,
-                "lon": lon,
-                "results": 3,
-                "output": "json"
+                "origin": f"{start_lat},{start_lon}",
+                "destination": f"{dest_lat},{dest_lon}",
+                "mode": "walking",
+                "language": "ja",
+                "key": GOOGLE_MAPS_API_KEY,
             }
-            res = requests.get(url, headers=headers, params=params, timeout=5.0)
-            if res.status_code == 200:
-                features = res.json().get("Feature", [])
-                if features:
-                    feat = features[0]
-                    prop = feat.get("Property", {}) if isinstance(feat.get("Property"), dict) else {}
-                    address = prop.get("Address", "") or ""
-                    tel = prop.get("Tel1", "") or ""
-                    genres = prop.get("Genre", [])
-                    if isinstance(genres, list):
-                        genre_str = " / ".join(g.get("Name", "") for g in genres if isinstance(g, dict) and g.get("Name"))
+            r = requests.get(url, params=params, timeout=6)
+            if r.status_code == 200:
+                data = r.json()
+                routes = data.get("routes", [])
+                if routes:
+                    poly = routes[0].get("overview_polyline", {}).get("points", "")
+                    coords = decode_polyline(poly) if poly else []
+                    leg = routes[0].get("legs", [{}])[0]
+                    steps = leg.get("steps", [])
+                    first_instr = ""
+                    if steps:
+                        html_instr = steps[0].get("html_instructions", "")
+                        first_instr = re.sub(r"<[^>]+>", "", html_instr).strip()
+                        step_dist = steps[0].get("distance", {}).get("text", "")
+                        if step_dist:
+                            first_instr = f"{step_dist}先、{first_instr}"
+                    total_dist = leg.get("distance", {}).get("value", haversine_m(start_lat, start_lon, dest_lat, dest_lon))
+                    nav_msg = first_instr or f"目的地まで約{format_distance(total_dist)}"
+                    return coords, nav_msg, float(total_dist)
         except Exception as e:
-            logger.warning(f"Yahoo detail lookup error: {e}")
+            print(f"Google Directions error: {e}")
 
-    lines = []
+    try:
+        url = f"https://router.project-osrm.org/route/v1/foot/{start_lon},{start_lat};{dest_lon},{dest_lat}"
+        params = {"overview": "full", "geometries": "geojson", "steps": "true"}
+        r = requests.get(url, params=params, timeout=6)
+        if r.status_code == 200:
+            data = r.json()
+            routes = data.get("routes", [])
+            if routes:
+                geom = routes[0]["geometry"]["coordinates"]
+                coords = [[pt[1], pt[0]] for pt in geom]
+                dist = float(routes[0].get("distance", haversine_m(start_lat, start_lon, dest_lat, dest_lon)))
+                nav_msg = f"目的地まで約{format_distance(dist)}"
+                return coords, nav_msg, dist
+    except Exception as e:
+        print(f"OSRM route error: {e}")
+
+    dist = haversine_m(start_lat, start_lon, dest_lat, dest_lon)
+    return [[start_lat, start_lon], [dest_lat, dest_lon]], f"目的地まで直線約{format_distance(dist)}", dist
+
+
+def fetch_place_details(
+    place_name: str,
+    lat: float,
+    lon: float,
+    current_lat: Optional[float] = None,
+    current_lon: Optional[float] = None,
+    override_dist_str: str = ""
+):
+    dist_str = override_dist_str.strip()
+    if not dist_str and current_lat is not None and current_lon is not None:
+        dist_m = haversine_m(current_lat, current_lon, lat, lon)
+        dist_str = format_distance(dist_m)
+
+    address = ""
+    rating = ""
+    opening_hours = ""
+    phone = ""
+    summary = ""
+
+    if GOOGLE_MAPS_API_KEY:
+        try:
+            url = "https://maps.googleapis.com/maps/api/place/textsearch/json"
+            params = {
+                "query": place_name,
+                "location": f"{lat},{lon}",
+                "radius": 1000,
+                "language": "ja",
+                "key": GOOGLE_MAPS_API_KEY,
+            }
+            r = requests.get(url, params=params, timeout=6)
+            if r.status_code == 200:
+                results = r.json().get("results", [])
+                if results:
+                    top = results[0]
+                    address = top.get("formatted_address", "")
+                    if top.get("rating"):
+                        rating = f"{top['rating']} / 5.0"
+                    pid = top.get("place_id")
+                    if pid:
+                        d_url = "https://maps.googleapis.com/maps/api/place/details/json"
+                        d_params = {
+                            "place_id": pid,
+                            "fields": "name,formatted_address,formatted_phone_number,opening_hours,rating,editorial_summary",
+                            "language": "ja",
+                            "key": GOOGLE_MAPS_API_KEY,
+                        }
+                        dr = requests.get(d_url, params=d_params, timeout=6)
+                        if dr.status_code == 200:
+                            dres = dr.json().get("result", {})
+                            address = dres.get("formatted_address", address)
+                            phone = dres.get("formatted_phone_number", "")
+                            if dres.get("rating"):
+                                rating = f"{dres['rating']} / 5.0"
+                            oh = dres.get("opening_hours", {})
+                            if oh.get("open_now") is True:
+                                opening_hours = "現在営業中"
+                            elif oh.get("open_now") is False:
+                                opening_hours = "現在営業時間外"
+                            summary = (dres.get("editorial_summary") or {}).get("overview", "")
+        except Exception as e:
+            print(f"Place details Google error: {e}")
+
+    lines = [f"【{place_name}】"]
     if dist_str:
-        lines.append(f"距離: {dist_str}")
-    if genre_str:
-        lines.append(f"ジャンル: {genre_str}")
+        lines.append(f"距離: 約{dist_str}")
     if address:
         lines.append(f"住所: {address}")
-    if tel:
-        lines.append(f"電話: {tel}")
+    if rating:
+        lines.append(f"評価: {rating}")
+    if opening_hours:
+        lines.append(f"営業状況: {opening_hours}")
+    if phone:
+        lines.append(f"電話: {phone}")
+    if summary:
+        lines.append(f"概要: {summary}")
 
-    ai_summary = ""
-    api_key = GEMINI_API_KEY or os.environ.get("GEMINI_API_KEY", "")
-    if api_key and GEMINI_SESSION is not None:
+    if len(lines) <= 2 and gemini_client:
         try:
             prompt = (
-                f"歩行者向け音声案内アプリとして、次の施設・店舗について日本語で簡潔に紹介してください。\n"
-                f"施設名: {place_name}\n"
-                f"ジャンル: {genre_str or '不明'}\n"
-                f"住所: {address or '不明'}\n"
-                f"条件:\n"
-                f"- 2文以内（80文字前後）で、特徴や利用しやすいポイントが分かるように説明してください。\n"
-                f"- 不確かな営業時間や電話番号は推測で作らないでください。\n"
-                f"- 記号や箇条書きは使わず、自然な話し言葉にしてください。"
+                f"場所「{place_name}」（緯度{lat}, 経度{lon}付近）について、"
+                f"歩行者向けに簡潔な特徴・アクセス情報・目安となる情報を日本語で3行以内で教えてください。"
             )
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.3, "maxOutputTokens": 180}
-            }
-            res = GEMINI_SESSION.post(url, json=payload, timeout=(4.0, 10.0))
-            if res.status_code == 200:
-                ai_summary = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            resp = gemini_client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt,
+            )
+            if resp.text:
+                lines.append(resp.text.strip())
         except Exception as e:
-            logger.warning(f"Gemini detail summary error: {e}")
+            print(f"Gemini detail fallback error: {e}")
 
-    if ai_summary:
-        lines.append("")
-        lines.append(ai_summary)
-
-    if lines:
-        detail_text = "\n".join(lines)
-    else:
-        detail_text = f"{place_name} の詳細情報は現在取得できませんでした。"
-
-    speech_parts = [place_name]
-    if genre_str:
-        speech_parts.append(genre_str)
+    detail_text = "\n".join(lines)
+    speech_parts = [f"{place_name}の詳細です。"]
     if dist_str:
-        speech_parts.append(f"ここから{dist_str}")
-    if ai_summary:
-        speech_parts.append(ai_summary)
-    elif address:
-        speech_parts.append(f"住所は{address}です")
-    else:
-        speech_parts.append("の詳細情報は現在見つかりませんでした")
+        speech_parts.append(f"現在地からおよそ{dist_str}です。")
+    if opening_hours:
+        speech_parts.append(f"{opening_hours}。")
+    if rating:
+        speech_parts.append(f"評価は{rating.split('/')[0].strip()}です。")
+    if summary:
+        speech_parts.append(summary)
 
-    speech_msg = "。".join(speech_parts)
-    if not speech_msg.endswith("。"):
-        speech_msg += "。"
-
-    return detail_text, speech_msg
-
-
-def pick_target_candidate(candidates, dest_name):
-    if not candidates:
-        return None
-    for c in candidates:
-        if c['name'] == dest_name:
-            return c
-    for c in candidates:
-        if dest_name and (dest_name in c['name'] or c['name'] in dest_name):
-            return c
-    return candidates[0]
-
-
-def generate_navigation_response(dest_name, current_lat, current_lon, is_confirmed, candidates):
-    try:
-        formatted_candidates = []
-        for idx, c in enumerate(candidates[:4], 1):
-            dist_m = calculate_distance_meters(current_lat, current_lon, c['lat'], c['lon'])
-            dist_str = f"{int(dist_m)}m" if dist_m < 1000 else f"{dist_m/1000:.1f}km"
-            formatted_candidates.append({
-                "id": idx,
-                "name": c['name'],
-                "lat": c['lat'],
-                "lon": c['lon'],
-                "distance_str": dist_str
-            })
-
-        if not is_confirmed or not formatted_candidates:
-            return {
-                "nav_msg": "",
-                "dest_name": dest_name,
-                "dest_lat": None,
-                "dest_lon": None,
-                "route_coords": [],
-                "action_icon": "straight",
-                "candidates": formatted_candidates
-            }
-
-        target = pick_target_candidate(formatted_candidates, dest_name)
-
-        dist_m = calculate_distance_meters(current_lat, current_lon, target['lat'], target['lon'])
-        dist_str = f"{int(dist_m)}m" if dist_m < 1000 else f"{dist_m/1000:.1f}km"
-
-        route_coords = [
-            [current_lat, current_lon],
-            [(current_lat + target['lat']) / 2, (current_lon + target['lon']) / 2],
-            [target['lat'], target['lon']]
-        ]
-
-        return {
-            "nav_msg": f"目的地「{target['name']}」まで約{dist_str}です。道路に沿って進んでください。",
-            "dest_name": target['name'],
-            "dest_lat": target['lat'],
-            "dest_lon": target['lon'],
-            "route_coords": route_coords,
-            "action_icon": "straight",
-            "candidates": []
-        }
-    except Exception as e:
-        logger.error(f"Navigation Response Error: {e}")
-        return {
-            "nav_msg": "", "dest_name": dest_name, "dest_lat": None, "dest_lon": None,
-            "route_coords": [], "action_icon": "straight", "candidates": []
-        }
-
-
-async def build_confirmed_nav(dest_name, lat, lon, candidates, is_abstract):
-    try:
-        from map_nav_module import get_navigation_instruction
-        nav_res = await asyncio.to_thread(
-            get_navigation_instruction, dest_name, lat, lon, True, candidates, is_abstract
-        )
-        if isinstance(nav_res, dict) and nav_res.get("success") and nav_res.get("route_coords"):
-            return nav_res
-        logger.warning(f"Map Nav Module returned no route: {nav_res}")
-    except Exception as e:
-        logger.error(f"Map Nav Module error, using fallback: {e}")
-    return generate_navigation_response(dest_name, lat, lon, True, candidates)
-
-
-def base64_to_cv2(b64_string: str):
-    try:
-        if "," in b64_string:
-            b64_string = b64_string.split(",")[1]
-        img_data = base64.b64decode(b64_string)
-        np_arr = np.frombuffer(img_data, np.uint8)
-        return cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
-    except Exception as e:
-        logger.warning(f"Image decode error: {e}")
-        return None
+    return detail_text, "".join(speech_parts)
 
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
-    logger.info("WebSocket connected.")
-
-    current_destination = ""
-    last_searched_dest = None
-    last_is_confirmed = None
-    cached_nav_res = None
-    cached_yahoo = []
-    last_is_abstract = False
-    last_nav_lat = None
-    last_nav_lon = None
-    nav_speak = True
-
-    last_det_res = {"objects": [], "warning_msg": None}
-    frame_counter = 0
-    last_translate_at = 0.0
+    last_search_key = ""
+    cached_candidates = []
+    last_route_key = ""
+    last_route_time = 0.0
+    cached_route = ([], "", 999999.0)
 
     try:
         while True:
-            try:
-                data_str = await websocket.receive_text()
-                if len(data_str) > MAX_WS_MESSAGE_CHARS:
-                    logger.warning("Oversized WebSocket message ignored.")
-                    continue
-                data = json.loads(data_str)
-                if not isinstance(data, dict):
-                    continue
-            except (json.JSONDecodeError, TypeError):
-                continue
-            except RuntimeError:
-                break
+            raw_msg = await websocket.receive_text()
+            data = json.loads(raw_msg)
+            epoch = data.get("epoch", 0)
 
-            client_epoch = data.get("epoch", 0)
-
-            if data.get("translate_photo"):
-                now_mono = time.monotonic()
-                if now_mono - last_translate_at < TRANSLATE_MIN_INTERVAL_S:
-                    trans_res = {
-                        "original_text": "",
-                        "translated_text": "翻訳の間隔が短すぎます。少し待ってからもう一度お試しください。",
-                        "error": True,
-                    }
-                else:
-                    last_translate_at = now_mono
-                    photo_b64 = data.get("image")
-                    photo_frame = await asyncio.to_thread(base64_to_cv2, photo_b64) if photo_b64 else None
-                    trans_res = await asyncio.to_thread(translate_image_text, photo_frame)
-                try:
-                    await websocket.send_text(json.dumps({
-                        "type": "translation_result",
-                        "original_text": trans_res.get("original_text", ""),
-                        "translated_text": trans_res.get("translated_text", ""),
-                        "error": bool(trans_res.get("error", False)),
-                        "epoch": client_epoch
-                    }, ensure_ascii=False))
-                except RuntimeError:
-                    break
+            if data.get("translate_photo") and data.get("image"):
+                res = await asyncio.to_thread(translate_image_with_gemini, data["image"])
+                await websocket.send_text(json.dumps({
+                    "type": "translation_result",
+                    "epoch": epoch,
+                    **res
+                }, ensure_ascii=False))
                 continue
 
-            raw_incoming_dest = data.get("destination", "")
-            if isinstance(raw_incoming_dest, str):
-                raw_incoming_dest = raw_incoming_dest.strip()
-            else:
-                raw_incoming_dest = ""
+            if data.get("ask_details"):
+                place_name = remove_spaces(data.get("destination", "現在地"))
+                lat = float(data.get("lat"))
+                lon = float(data.get("lon"))
+                curr_lat = data.get("current_lat")
+                curr_lon = data.get("current_lon")
+                override_dist_str = str(data.get("distance_str") or "")
+                detail_mode = data.get("detail_mode", "split")
 
-            is_confirmed = bool(data.get("is_confirmed", False))
-            reset_flag = bool(data.get("reset", False))
-            ask_details = bool(data.get("ask_details", False))
-            selected = data.get("selected")
-
-            raw_alts = data.get("alternatives", [])
-            if isinstance(raw_alts, list):
-                alternatives = [a.strip() for a in raw_alts if isinstance(a, str) and a.strip()][:MAX_VARIANTS]
-            else:
-                alternatives = []
-
-            try:
-                lat = float(data.get("lat", DEFAULT_LAT))
-                lon = float(data.get("lon", DEFAULT_LON))
-            except (ValueError, TypeError):
-                lat, lon = DEFAULT_LAT, DEFAULT_LON
-
-            if ask_details:
-                target_place = raw_incoming_dest if raw_incoming_dest else (current_destination if current_destination else "現在地")
-                detail_mode = data.get("detail_mode", "split" if is_confirmed else "full")
-                cur_lat = data.get("current_lat", lat)
-                cur_lon = data.get("current_lon", lon)
-                override_dist = str(data.get("distance_str", "") or "")
                 detail_text, speech_msg = await asyncio.to_thread(
-                    fetch_place_details, target_place, lat, lon, cur_lat, cur_lon, override_dist
+                    fetch_place_details,
+                    place_name,
+                    lat,
+                    lon,
+                    float(curr_lat) if curr_lat is not None else None,
+                    float(curr_lon) if curr_lon is not None else None,
+                    override_dist_str,
                 )
-                try:
-                    await websocket.send_text(json.dumps({
-                        "type": "detail_info",
-                        "place_name": target_place,
-                        "detail_mode": detail_mode,
-                        "detail_text": detail_text,
-                        "speech_msg": speech_msg,
-                        "nav_msg": speech_msg,
-                        "epoch": client_epoch
-                    }, ensure_ascii=False))
-                except RuntimeError:
-                    break
+                await websocket.send_text(json.dumps({
+                    "type": "detail_info",
+                    "place_name": place_name,
+                    "detail_text": detail_text,
+                    "speech_msg": speech_msg,
+                    "detail_mode": detail_mode,
+                    "epoch": epoch,
+                }, ensure_ascii=False))
                 continue
 
-            if reset_flag or not raw_incoming_dest:
-                current_destination = ""
-                last_searched_dest = None
-                last_is_confirmed = None
-                cached_nav_res = None
-                cached_yahoo = []
-                last_nav_lat = None
-                last_nav_lon = None
-                nav_speak = True
-            else:
-                parsed_dest = clean_noise_strictly(raw_incoming_dest)
-                target_dest = parsed_dest if parsed_dest else raw_incoming_dest
+            if data.get("reset"):
+                last_search_key = ""
+                cached_candidates = []
+                last_route_key = ""
+                cached_route = ([], "", 999999.0)
+                continue
 
-                need_search = (
-                    target_dest != last_searched_dest
-                    or is_confirmed != last_is_confirmed
-                    or cached_nav_res is None
-                )
+            lat = data.get("lat")
+            lon = data.get("lon")
+            dest = remove_spaces(data.get("destination", ""))
+            is_confirmed = bool(data.get("is_confirmed", False))
+            selected = data.get("selected")
+            alternatives = data.get("alternatives") or []
 
-                if need_search:
-                    last_searched_dest = target_dest
-                    last_is_confirmed = is_confirmed
-                    nav_speak = True
-
-                    sel_ok = (
-                        is_confirmed
-                        and isinstance(selected, dict)
-                        and selected.get("name") == raw_incoming_dest
-                        and isinstance(selected.get("lat"), (int, float))
-                        and isinstance(selected.get("lon"), (int, float))
-                    )
-                    reuse_cached = is_confirmed and any(
-                        c["name"] == raw_incoming_dest for c in cached_yahoo
-                    )
-
-                    if sel_ok:
-                        cached_yahoo = [{
-                            "name": selected["name"],
-                            "lat": float(selected["lat"]),
-                            "lon": float(selected["lon"]),
-                        }]
-                        current_destination = raw_incoming_dest
-                    elif reuse_cached:
-                        current_destination = raw_incoming_dest
-                    else:
-                        last_is_abstract = is_abstract_search(raw_incoming_dest)
-                        cached_yahoo, refined_keyword = await asyncio.to_thread(
-                            search_destination_via_yahoo,
-                            target_dest, lat, lon, last_is_abstract, alternatives
-                        )
-                        current_destination = refined_keyword if refined_keyword else target_dest
-
-                    last_nav_lat, last_nav_lon = lat, lon
-
-                    if not is_confirmed:
-                        cached_nav_res = generate_navigation_response(
-                            current_destination, lat, lon, False, cached_yahoo
-                        )
-                    else:
-                        cached_nav_res = await build_confirmed_nav(
-                            current_destination, lat, lon, cached_yahoo, last_is_abstract
-                        )
-
-                elif (
-                    is_confirmed
-                    and cached_yahoo
-                    and last_nav_lat is not None
-                    and calculate_distance_meters(lat, lon, last_nav_lat, last_nav_lon) > REROUTE_DISTANCE_M
-                ):
-                    last_nav_lat, last_nav_lon = lat, lon
-                    nav_speak = False
-                    cached_nav_res = await build_confirmed_nav(
-                        current_destination, lat, lon, cached_yahoo, last_is_abstract
-                    )
-
-            frame_b64 = data.get("image")
-            frame_counter += 1
-
-            if frame_b64 and (frame_counter % 2 == 1):
-                frame = await asyncio.to_thread(base64_to_cv2, frame_b64)
-                if frame is not None:
-                    try:
-                        det_res = await asyncio.to_thread(detect_objects, frame)
-                        if isinstance(det_res, dict):
-                            last_det_res = det_res
-                    except Exception as e:
-                        logger.error(f"Vision error: {e}")
-
-            detector_msg = last_det_res.get("warning_msg")
-            detected_objects = last_det_res.get("objects", [])
-
-            nav_msg, speech_msg, dest_lat, dest_lon, route_coords, action_icon, candidates = None, None, None, None, [], "straight", []
-
-            if cached_nav_res and current_destination:
-                nav_msg = cached_nav_res.get("nav_msg")
-                dest_lat = cached_nav_res.get("dest_lat")
-                dest_lon = cached_nav_res.get("dest_lon")
-                route_coords = cached_nav_res.get("route_coords", [])
-                action_icon = cached_nav_res.get("action_icon", "straight")
-                candidates = cached_nav_res.get("candidates", [])
-
-                if is_confirmed and cached_nav_res.get("dest_name"):
-                    current_destination = cached_nav_res.get("dest_name")
+            if lat is None or lon is None or not dest:
+                continue
 
             if not is_confirmed:
-                nav_msg = ""
-                route_coords = []
+                search_key = f"{dest}_{round(lat, 3)}_{round(lon, 3)}"
+                if search_key != last_search_key:
+                    cached_candidates = await asyncio.to_thread(
+                        search_places_candidates, dest, float(lat), float(lon), alternatives
+                    )
+                    last_search_key = search_key
 
-            if detector_msg:
-                speech_msg = detector_msg
-            elif nav_msg and current_destination and is_confirmed and nav_speak:
-                speech_msg = nav_msg
-            elif (not is_confirmed and current_destination
-                  and cached_nav_res is not None and not candidates):
-                speech_msg = f"「{current_destination}」の候補が見つかりませんでした。"
+                await websocket.send_text(json.dumps({
+                    "parsed_keyword": dest,
+                    "candidates": cached_candidates,
+                    "route_coords": [],
+                    "epoch": epoch,
+                }, ensure_ascii=False))
+                continue
 
-            response = {
-                "type": "analysis_result",
-                "detector_msg": detector_msg,
-                "detected_objects": detected_objects,
-                "parsed_keyword": current_destination,
-                "nav_msg": nav_msg if is_confirmed else "",
-                "speech_msg": speech_msg,
+            if selected and isinstance(selected, dict):
+                dest_lat = float(selected["lat"])
+                dest_lon = float(selected["lon"])
+                dest_name = remove_spaces(selected.get("name", dest))
+            elif cached_candidates:
+                dest_lat = float(cached_candidates[0]["lat"])
+                dest_lon = float(cached_candidates[0]["lon"])
+                dest_name = cached_candidates[0]["name"]
+            else:
+                continue
+
+            direct_dist = haversine_m(float(lat), float(lon), dest_lat, dest_lon)
+            if direct_dist <= 15.0:
+                await websocket.send_text(json.dumps({
+                    "parsed_keyword": dest_name,
+                    "arrived": True,
+                    "nav_msg": f"{dest_name}の周辺に到着しました。",
+                    "speech_msg": f"{dest_name}の周辺に到着しました。案内を終了します。",
+                    "route_coords": [],
+                    "dest_lat": dest_lat,
+                    "dest_lon": dest_lon,
+                    "epoch": epoch,
+                }, ensure_ascii=False))
+                continue
+
+            route_key = f"{dest_name}_{round(dest_lat, 5)}_{round(dest_lon, 5)}"
+            now = time.time()
+            if route_key != last_route_key or (now - last_route_time) > 15.0:
+                cached_route = await asyncio.to_thread(
+                    fetch_walking_route, float(lat), float(lon), dest_lat, dest_lon
+                )
+                last_route_key = route_key
+                last_route_time = now
+
+            route_coords, nav_msg, _ = cached_route
+            await websocket.send_text(json.dumps({
+                "parsed_keyword": dest_name,
                 "dest_lat": dest_lat,
                 "dest_lon": dest_lon,
-                "route_coords": route_coords if is_confirmed else [],
-                "action_icon": action_icon,
-                "candidates": candidates,
-                "epoch": client_epoch
-            }
+                "route_coords": route_coords,
+                "nav_msg": nav_msg,
+                "epoch": epoch,
+            }, ensure_ascii=False))
 
-            try:
-                await websocket.send_text(json.dumps(response))
-            except RuntimeError:
-                break
-
-    except (WebSocketDisconnect, ConnectionResetError, OSError):
-        logger.info("WebSocket disconnected.")
+    except WebSocketDisconnect:
+        pass
     except Exception as e:
-        logger.error(f"WebSocket Error: {e}")
+        print(f"WebSocket error: {e}")
 
 
 if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), ws_max_size=MAX_WS_MESSAGE_CHARS)
+    uvicorn.run(app, host="0.0.0.0", port=8000)
