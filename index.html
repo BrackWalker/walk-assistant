@@ -1435,14 +1435,6 @@
         }
     }
 
-    function formatDistMeters(meters) {
-        if (meters === null || meters === undefined || isNaN(meters)) return "";
-        if (meters < 1000) {
-            return `${Math.round(meters)}m`;
-        }
-        return `${(meters / 1000).toFixed(1)}km`;
-    }
-
     function requestPlaceDetails(targetItem, mode) {
         if (!ws || ws.readyState !== WebSocket.OPEN) {
             speakText("サーバーに接続されていません。");
@@ -1457,15 +1449,10 @@
             return;
         }
 
-        // 最終の目的地までの距離をそのまま渡す
+        // 候補一覧のときだけ候補の距離を引き継ぎ、ナビ中は空にしてサーバー側で最終目的地までの距離を計算させる
         let passedDistStr = "";
         if (targetItem && targetItem.distance_str) {
             passedDistStr = String(targetItem.distance_str);
-        } else if (isConfirmed && currentLat !== null && currentLon !== null && currentDestLat !== null && currentDestLon !== null) {
-            const finalDistM = (typeof nextWaypointDist === "number" && !isNaN(nextWaypointDist))
-                ? nextWaypointDist
-                : distMeters(currentLat, currentLon, currentDestLat, currentDestLon);
-            passedDistStr = formatDistMeters(finalDistM);
         }
 
         detailsTarget = targetName;
@@ -2586,7 +2573,6 @@
                 rawText = rawText.replace(lastSpokenText, "").trim();
             }
 
-            // 候補選択中の判定（話し終わってから「詳細質問」を優先し、その後に「番号選択」）
             if (currentCandidates.length > 0 && !isConfirmed) {
                 if (isFinal) {
                     const quickDetailId = matchCandidateDetailFromSpeech(rawText, lastResult);
