@@ -43,15 +43,13 @@ except ImportError:
 
 # SEC-02: 環境変数から読み込み（コード内に直書きしない）
 YAHOO_CLIENT_ID = os.environ.get("YAHOO_CLIENT_ID", "")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 STORE_KEYWORDS = ["店", "歯科", "クリニック", "医院", "病院", "カーブス", "ビル", "サロン", "スクール", "教室", "薬局", "駐車場"]
 
 DEFAULT_LAT = 33.2382
 DEFAULT_LON = 131.6126
-# 曲がり角の案内を更新するため、15m 以上動いたらルートを再計算する（旧: 30m）
 REROUTE_DISTANCE_M = 15.0
-# 1メッセージの最大文字数（Base64画像を含む）。これを超えるものは無視する
 MAX_WS_MESSAGE_CHARS = 2_000_000
-# 同じ接続からの翻訳要求の最小間隔（秒）。Gemini の課金・クォータ消費の防止
 TRANSLATE_MIN_INTERVAL_S = 3.0
 MAX_VARIANTS = 5
 KANA_ONLY_RE = re.compile(r"^[ぁ-ゖァ-ヺー]+$")
@@ -66,8 +64,10 @@ except ImportError:
             return {"objects": [], "warning_msg": None}
 
 try:
-    from 翻訳こんにゃく import translate_image_text
+    from 翻訳こんにゃく import translate_image_text, FASTEST_MODEL as GEMINI_MODEL, _session as GEMINI_SESSION
 except ImportError:
+    GEMINI_MODEL = "gemini-2.5-flash-lite"
+    GEMINI_SESSION = None
     def translate_image_text(frame):
         return {"original_text": "", "translated_text": "", "display_msg": "テキストは検出されませんでした"}
 
@@ -398,6 +398,115 @@ def search_destination_via_yahoo(keyword: str, lat: float, lon: float,
     return unique_candidates, primary
 
 
+def fetch_place_details(place_name: str, lat: float, lon: float,
+                        cur_lat=None, cur_lon=None) -> tuple[str, str]:
+    """Yahoo!ローカルサーチ＋Geminiで店舗・施設の詳細情報（画面表示用, 音声用）を生成する"""
+    place_name = (place_name or "現在地").strip()
+    address = ""
+    tel = ""
+    genre_str = ""
+    dist_str = ""
+
+    if cur_lat is not None and cur_lon is not None:
+        try:
+            d = calculate_distance_meters(float(cur_lat), float(cur_lon), float(lat), float(lon))
+            if d >= 5:
+                dist_str = f"約{int(d)}m" if d < 1000 else f"約{d/1000:.1f}km"
+        except Exception:
+            pass
+
+    if YAHOO_CLIENT_ID and place_name != "現在地":
+        try:
+            url = "https://map.yahooapis.jp/search/local/V1/localSearch"
+            headers = {
+                "User-Agent": f"YahooAppID: {YAHOO_CLIENT_ID}",
+                "Client-Id": YAHOO_CLIENT_ID
+            }
+            params = {
+                "appid": YAHOO_CLIENT_ID,
+                "query": place_name,
+                "lat": lat,
+                "lon": lon,
+                "results": 3,
+                "output": "json"
+            }
+            res = requests.get(url, headers=headers, params=params, timeout=5.0)
+            if res.status_code == 200:
+                features = res.json().get("Feature", [])
+                if features:
+                    feat = features[0]
+                    prop = feat.get("Property", {}) if isinstance(feat.get("Property"), dict) else {}
+                    address = prop.get("Address", "") or ""
+                    tel = prop.get("Tel1", "") or ""
+                    genres = prop.get("Genre", [])
+                    if isinstance(genres, list):
+                        genre_str = " / ".join(g.get("Name", "") for g in genres if isinstance(g, dict) and g.get("Name"))
+        except Exception as e:
+            logger.warning(f"Yahoo detail lookup error: {e}")
+
+    lines = []
+    if dist_str:
+        lines.append(f"距離: {dist_str}")
+    if genre_str:
+        lines.append(f"ジャンル: {genre_str}")
+    if address:
+        lines.append(f"住所: {address}")
+    if tel:
+        lines.append(f"電話: {tel}")
+
+    ai_summary = ""
+    api_key = GEMINI_API_KEY or os.environ.get("GEMINI_API_KEY", "")
+    if api_key and GEMINI_SESSION is not None:
+        try:
+            prompt = (
+                f"歩行者向け音声案内アプリとして、次の施設・店舗について日本語で簡潔に紹介してください。\n"
+                f"施設名: {place_name}\n"
+                f"ジャンル: {genre_str or '不明'}\n"
+                f"住所: {address or '不明'}\n"
+                f"条件:\n"
+                f"- 2文以内（80文字前後）で、特徴や利用しやすいポイントが分かるように説明してください。\n"
+                f"- 不確かな営業時間や電話番号は推測で作らないでください。\n"
+                f"- 記号や箇条書きは使わず、自然な話し言葉にしてください。"
+            )
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.3, "maxOutputTokens": 180}
+            }
+            res = GEMINI_SESSION.post(url, json=payload, timeout=(4.0, 10.0))
+            if res.status_code == 200:
+                ai_summary = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except Exception as e:
+            logger.warning(f"Gemini detail summary error: {e}")
+
+    if ai_summary:
+        lines.append("")
+        lines.append(ai_summary)
+
+    if lines:
+        detail_text = "\n".join(lines)
+    else:
+        detail_text = f"{place_name} の詳細情報は現在取得できませんでした。"
+
+    speech_parts = [place_name]
+    if genre_str:
+        speech_parts.append(genre_str)
+    if dist_str:
+        speech_parts.append(f"ここから{dist_str}")
+    if ai_summary:
+        speech_parts.append(ai_summary)
+    elif address:
+        speech_parts.append(f"住所は{address}です")
+    else:
+        speech_parts.append("の詳細情報は現在見つかりませんでした")
+
+    speech_msg = "。".join(speech_parts)
+    if not speech_msg.endswith("。"):
+        speech_msg += "。"
+
+    return detail_text, speech_msg
+
+
 def pick_target_candidate(candidates, dest_name):
     if not candidates:
         return None
@@ -575,10 +684,24 @@ async def websocket_endpoint(websocket: WebSocket):
 
             if ask_details:
                 target_place = raw_incoming_dest if raw_incoming_dest else (current_destination if current_destination else "現在地")
-                info_msg = f"{target_place} 周辺の案内情報です。"
-                await websocket.send_text(json.dumps({
-                    "type": "detail_info", "speech_msg": info_msg, "nav_msg": info_msg, "epoch": client_epoch
-                }))
+                detail_mode = data.get("detail_mode", "split" if is_confirmed else "full")
+                cur_lat = data.get("current_lat", lat)
+                cur_lon = data.get("current_lon", lon)
+                detail_text, speech_msg = await asyncio.to_thread(
+                    fetch_place_details, target_place, lat, lon, cur_lat, cur_lon
+                )
+                try:
+                    await websocket.send_text(json.dumps({
+                        "type": "detail_info",
+                        "place_name": target_place,
+                        "detail_mode": detail_mode,
+                        "detail_text": detail_text,
+                        "speech_msg": speech_msg,
+                        "nav_msg": speech_msg,
+                        "epoch": client_epoch
+                    }, ensure_ascii=False))
+                except RuntimeError:
+                    break
                 continue
 
             if reset_flag or not raw_incoming_dest:
@@ -725,5 +848,4 @@ async def websocket_endpoint(websocket: WebSocket):
 
 if __name__ == "__main__":
     import uvicorn
-    # Render などは環境変数 PORT でポートを指定してくる
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), ws_max_size=MAX_WS_MESSAGE_CHARS)

@@ -402,14 +402,84 @@
             flex-shrink: 0;
         }
 
-        /* ナビマップステージ（全体をミニマップ化） */
+        /* ナビマップステージ（通常: マップ全幅 / 選択中詳細: 詳細のみ / 案内中詳細: マップ半分＋詳細半分） */
         .ar-nav-stage {
             flex: 1 1 120px;
             min-width: 0;
             min-height: 120px;
             display: flex;
+            gap: 6px;
             align-items: stretch;
             overflow: hidden;
+        }
+        .ar-nav-stage.detail-full .map-wrapper {
+            display: none;
+        }
+        .ar-nav-stage.detail-full .detail-panel {
+            flex: 1 1 100%;
+            display: flex;
+        }
+        .ar-nav-stage.detail-split .map-wrapper {
+            flex: 1 1 50%;
+            min-width: 0;
+        }
+        .ar-nav-stage.detail-split .detail-panel {
+            flex: 1 1 50%;
+            min-width: 0;
+            display: flex;
+        }
+
+        .detail-panel {
+            display: none;
+            flex-direction: column;
+            background: var(--hud-bg);
+            border: 1px solid var(--hud-yellow);
+            border-left: 5px solid var(--hud-yellow);
+            border-radius: 12px;
+            padding: 8px 10px;
+            overflow: hidden;
+            min-width: 0;
+            min-height: 0;
+        }
+        .detail-panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            margin-bottom: 6px;
+            flex-shrink: 0;
+        }
+        .detail-panel-title {
+            font-size: clamp(0.82rem, 1.35vw, 1.02rem);
+            font-weight: bold;
+            color: var(--hud-yellow);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .detail-close-btn {
+            background: rgba(255, 42, 109, 0.22);
+            border: 1px solid var(--hud-red);
+            color: #fff;
+            border-radius: 6px;
+            padding: 2px 7px;
+            font-size: 0.7rem;
+            font-weight: bold;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .detail-close-btn:hover {
+            background: var(--hud-red);
+        }
+        .detail-panel-body {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            font-size: clamp(0.78rem, 1.25vw, 0.95rem);
+            line-height: 1.45;
+            color: #eef7ff;
+            white-space: pre-wrap;
+            word-break: break-word;
         }
 
         /* ミニマップラッパー ＋ 航空写真切替ボタン */
@@ -630,7 +700,7 @@
     </div>
 
     <div class="nav-dashboard hide-mode" id="navDashboard">
-        <!-- 左カラム：進行方向＋目的地＋ミニマップ -->
+        <!-- 左カラム：進行方向＋目的地＋ミニマップ（＋詳細情報パネル） -->
         <div class="hud-column">
             <div class="nav-banner hide-mode" id="navBanner">
                 <div class="nav-arrow-icon" id="navArrow"></div>
@@ -653,11 +723,18 @@
                 </div>
             </div>
 
-            <!-- フル幅ミニマップステージ -->
-            <div class="ar-nav-stage">
+            <!-- フル幅ミニマップステージ（詳細表示時は全幅置換または半分分割） -->
+            <div class="ar-nav-stage" id="arNavStage">
                 <div class="map-wrapper">
                     <button class="map-aerial-btn" id="aerialToggleBtn" onclick="toggleAerialPhoto()" title="ミニマップの航空写真表示を切り替え">航空写真: OFF</button>
                     <div id="map"></div>
+                </div>
+                <div class="detail-panel" id="detailPanel">
+                    <div class="detail-panel-header">
+                        <div class="detail-panel-title" id="detailTitle">詳細情報</div>
+                        <button class="detail-close-btn" onclick="hideDetailPanel()" title="詳細情報を閉じる">× 閉じる</button>
+                    </div>
+                    <div class="detail-panel-body" id="detailBody">情報を取得しています...</div>
                 </div>
             </div>
         </div>
@@ -701,11 +778,11 @@
     let latestOriginalText = "";
     let isTranslatingPhoto = false;
     let translateTimeoutTimer = null;
-    const TRANSLATE_TIMEOUT_MS = 22000; // サーバー側の最大待ち時間（約20秒）より長くする
+    const TRANSLATE_TIMEOUT_MS = 22000;
     let lastPhotoTriggerTime = 0;
     let lastSentImageSignature = "";
 
-    /* 接続状態の表示（切断中は画面下部に表示。5秒以上続いたら1回だけ音声で知らせる） */
+    /* 接続状態の表示 */
     let connBannerEl = null;
     let wsLostSpeechTimer = null;
     let wsLostAnnounced = false;
@@ -800,7 +877,7 @@
     });
 
     /* =========================================================================
-       iPhone Safari 音声出力・マイク競合対策（初回1タップ解除 ＋ 候補読み上げ中割り込み対応）
+       iPhone Safari 音声出力・マイク競合対策
        ========================================================================= */
     let jaVoice = null;
     let isSpeechUnlocked = false;
@@ -886,7 +963,7 @@
     window.addEventListener('touchstart', () => unlockIosAudioAndSpeech(false), { passive: true });
 
     /* =========================================================================
-       近接警報システム（AIが危険対象 Lv.2以上を検知している時のみ「ピピピピ」電子音が鳴る）
+       近接警報システム
        ========================================================================= */
     let alarmEnabled = true;
     let audioCtx = null;
@@ -996,7 +1073,7 @@
     }, 50);
 
     /* =========================================================================
-       スマホブラウザ内AI物体検知（TensorFlow.js + COCO-SSD 椅子・家具・歩行障害物対応版）
+       スマホブラウザ内AI物体検知（TensorFlow.js + COCO-SSD）
        ========================================================================= */
     let cocoModel = null;
     let isDetectingLocal = false;
@@ -1198,7 +1275,7 @@
     }
     applyMirrorMode();
 
-    /* 現在地はGPS取得後にセット */
+    /* 現在地・状態管理 */
     let currentLat = null;
     let currentLon = null;
     let prevGpsLat = null;
@@ -1211,7 +1288,7 @@
     let currentDestLat = null;
     let currentDestLon = null;
     let currentDestination = "";
-    let confirmedSelection = null; // 確定した候補 {name, lat, lon}。再接続後の復帰用
+    let confirmedSelection = null;
     let isSpeaking = false;
     let isNavActive = false;
     let isConfirmed = false;
@@ -1352,6 +1429,80 @@
         }
     }
 
+    /* =========================================================================
+       詳細情報パネル制御（選択中=マップ全体 / 案内中=マップ半分分割）
+       ========================================================================= */
+    function showDetailPanel(title, bodyText, mode) {
+        const stage = document.getElementById('arNavStage');
+        const titleEl = document.getElementById('detailTitle');
+        const bodyEl = document.getElementById('detailBody');
+        if (!stage || !titleEl || !bodyEl) return;
+
+        titleEl.textContent = title || "詳細情報";
+        bodyEl.textContent = bodyText || "情報を取得しています...";
+
+        stage.classList.remove('detail-full', 'detail-split');
+        if (mode === 'full') {
+            stage.classList.add('detail-full');
+        } else {
+            stage.classList.add('detail-split');
+        }
+
+        if (map && mode === 'split') {
+            setTimeout(() => {
+                map.resize();
+                if (currentLat !== null && currentLon !== null) {
+                    map.jumpTo({ center: [currentLon, currentLat] });
+                }
+            }, 60);
+        }
+    }
+
+    function hideDetailPanel() {
+        const stage = document.getElementById('arNavStage');
+        if (stage) {
+            stage.classList.remove('detail-full', 'detail-split');
+        }
+        if (map && isNavActive) {
+            setTimeout(() => {
+                map.resize();
+                if (currentLat !== null && currentLon !== null) {
+                    map.jumpTo({ center: [currentLon, currentLat] });
+                }
+            }, 60);
+        }
+    }
+
+    function requestPlaceDetails(targetItem, mode) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+            speakText("サーバーに接続されていません。");
+            return;
+        }
+        const targetName = removeSpaces((targetItem && targetItem.name) || currentDestination || detailsTarget || "現在地");
+        const targetLat = (targetItem && typeof targetItem.lat === "number") ? targetItem.lat : (currentDestLat ?? currentLat);
+        const targetLon = (targetItem && typeof targetItem.lon === "number") ? targetItem.lon : (currentDestLon ?? currentLon);
+
+        if (targetLat === null || targetLon === null) {
+            speakText("現在地を取得中です。少々お待ちください。");
+            return;
+        }
+
+        detailsTarget = targetName;
+        showDetailPanel(targetName, "詳細情報を調べています...", mode);
+        speakText(`${targetName} の詳細情報を調べています。`, { allowBargeIn: mode === 'full' });
+
+        ws.send(JSON.stringify({
+            ask_details: true,
+            destination: targetName,
+            lat: targetLat,
+            lon: targetLon,
+            current_lat: currentLat,
+            current_lon: currentLon,
+            detail_mode: mode,
+            epoch: navEpoch
+        }));
+    }
+
     function clearMapRoute() {
         if (map) {
             try {
@@ -1377,12 +1528,12 @@
         navEpoch++;
         stopSpeaking();
         clearMapRoute();
+        hideDetailPanel();
         document.getElementById('navBanner').classList.add('hide-mode');
         document.getElementById('navMsg').innerText = "";
         document.getElementById('navArrow').innerText = "";
         document.getElementById('candidateList').classList.add('hide-mode');
         document.getElementById('candidateList').textContent = "";
-        // 翻訳中に別の操作をした場合、破棄される応答を待ち続けないよう解除する
         if (isTranslatingPhoto) {
             setTranslationLoadingState(false);
             updateTranslationCards("", "");
@@ -2173,7 +2324,6 @@
                 alternatives: isNavActive ? currentAlternatives : [],
                 epoch: navEpoch
             };
-            // 再接続後にサーバーが目的地を取り違えないよう、確定した候補を毎回添える
             if (isNavActive && isConfirmed && confirmedSelection &&
                 confirmedSelection.name === currentDestination) {
                 payload.selected = confirmedSelection;
@@ -2280,6 +2430,56 @@
         return 0;
     }
 
+    /* 「1について教えて」「一番詳しく」「2の詳細」などを判定 */
+    function parseCandidateDetailNumber(normalizedText) {
+        if (!normalizedText) return 0;
+        const isDetailIntent =
+            normalizedText.includes("教えて") ||
+            normalizedText.includes("おしえて") ||
+            normalizedText.includes("詳しく") ||
+            normalizedText.includes("くわしく") ||
+            normalizedText.includes("詳細") ||
+            normalizedText.includes("しょうさい") ||
+            normalizedText.includes("について") ||
+            normalizedText.includes("どんな");
+        if (!isDetailIntent) return 0;
+
+        for (const key of Object.keys(NUMBER_WORDS)) {
+            for (const w of NUMBER_WORDS[key]) {
+                const nw = normalizeWithMap(w).norm;
+                const re = new RegExp(`^${nw}(?:番|ばん)?(?:について|の|を|って|は)`);
+                if (re.test(normalizedText)) return Number(key);
+            }
+        }
+        return 0;
+    }
+
+    function isGeneralDetailCommand(normalizedText) {
+        return (
+            normalizedText.includes("詳しく教えて") ||
+            normalizedText.includes("くわしくおしえて") ||
+            normalizedText.includes("詳しく") ||
+            normalizedText.includes("詳細を教えて") ||
+            normalizedText.includes("詳細教えて") ||
+            normalizedText.includes("位置について") ||
+            normalizedText.includes("ここについて") ||
+            normalizedText.includes("店の情報") ||
+            normalizedText.includes("お店の情報") ||
+            normalizedText.includes("店舗情報")
+        );
+    }
+
+    function isCloseDetailCommand(normalizedText) {
+        return (
+            normalizedText.includes("詳細を閉じて") ||
+            normalizedText.includes("詳細を閉じる") ||
+            normalizedText.includes("詳細閉じて") ||
+            normalizedText.includes("情報を閉じて") ||
+            normalizedText.includes("閉じて") ||
+            normalizedText.includes("とじて")
+        );
+    }
+
     function stripCandidateSpeechEcho(rawText) {
         let cleaned = rawText;
         if (currentCandidateSpeechText) {
@@ -2316,6 +2516,26 @@
         return 0;
     }
 
+    function matchCandidateDetailFromSpeech(rawText, lastResult) {
+        const texts = [rawText];
+        if (lastResult) {
+            for (let j = 0; j < lastResult.length; j++) {
+                const t = (lastResult[j].transcript || "").trim();
+                if (t && !texts.includes(t)) texts.push(t);
+            }
+        }
+        for (const t of texts) {
+            const userOnly = stripCandidateSpeechEcho(t);
+            if (!userOnly) continue;
+            const wake = findWakeWord(userOnly);
+            const targetStr = wake.found ? wake.cleaned : userOnly;
+            const norm = normalizeWithMap(targetStr).norm;
+            const id = parseCandidateDetailNumber(norm);
+            if (id) return id;
+        }
+        return 0;
+    }
+
     function checkAerialVoiceCommand(normalizedText) {
         if (
             normalizedText.includes("航空写真オフ") ||
@@ -2344,7 +2564,7 @@
     }
 
     /* =========================================================================
-       音声認識エンジン（1フレーズごとの自動再スタート＋無音ハング自動復旧）
+       音声認識エンジン
        ========================================================================= */
     let isRecognizing = false;
     let micRestartTimer = null;
@@ -2393,7 +2613,17 @@
                 rawText = rawText.replace(lastSpokenText, "").trim();
             }
 
+            // 候補選択中の即時判定（番号選択 / 詳細質問）
             if (currentCandidates.length > 0 && !isConfirmed) {
+                const quickDetailId = matchCandidateDetailFromSpeech(rawText, lastResult);
+                if (quickDetailId && isFinal) {
+                    const found = currentCandidates.find(c => c.id === quickDetailId);
+                    if (found) {
+                        stopSpeaking();
+                        requestPlaceDetails(found, 'full');
+                        return;
+                    }
+                }
                 const quickId = matchCandidateFromSpeech(rawText, lastResult);
                 if (quickId) {
                     const found = currentCandidates.find(c => c.id === quickId);
@@ -2448,14 +2678,24 @@
             const cleanedText = wake.cleaned;
             const normalizedText = wake.normalized;
             const aerialCmd = checkAerialVoiceCommand(normalizedText);
+            const isDetailCmd = isGeneralDetailCommand(normalizedText);
+            const isCloseCmd = isCloseDetailCommand(normalizedText);
+            const hasDetailCand = currentCandidates.length > 0 && !isConfirmed && matchCandidateDetailFromSpeech(rawText, lastResult) > 0;
 
-            if (matchFound && !wakeResetDone && !aerialCmd) {
+            // 詳細質問・航空写真・閉じるコマンドの時は、ナビをキャンセルしない
+            if (matchFound && !wakeResetDone && !aerialCmd && !isDetailCmd && !isCloseCmd && !hasDetailCand) {
                 wakeResetDone = true;
                 cancelAllOperations();
             }
 
             if (!isFinal) return;
             wakeResetDone = false;
+
+            if (isCloseCmd) {
+                hideDetailPanel();
+                speakText("詳細情報を閉じました。");
+                return;
+            }
 
             if (aerialCmd === "on") {
                 setAerialPhoto(true);
@@ -2465,6 +2705,28 @@
             if (aerialCmd === "off") {
                 setAerialPhoto(false);
                 speakText("既存のマップに戻しました。");
+                return;
+            }
+
+            // 候補選択中の「1について教えて」など（ウェイクワード有無どちらでもOK）
+            if (currentCandidates.length > 0 && !isConfirmed) {
+                const detailId = matchCandidateDetailFromSpeech(rawText, lastResult);
+                if (detailId) {
+                    const found = currentCandidates.find(c => c.id === detailId);
+                    if (found) {
+                        stopSpeaking();
+                        requestPlaceDetails(found, 'full');
+                        return;
+                    }
+                }
+            }
+
+            // 案内中の「詳しく教えて」など（ウェイクワード有無どちらでもOK・案内継続＋半分分割）
+            if (isNavActive && isConfirmed && isDetailCmd) {
+                requestPlaceDetails(
+                    confirmedSelection || { name: currentDestination, lat: currentDestLat, lon: currentDestLon },
+                    'split'
+                );
                 return;
             }
 
@@ -2513,17 +2775,9 @@
                 return;
             }
 
-            if (lowerText.includes("詳しく教えて") || lowerText.includes("位置について") || lowerText.includes("ここについて")) {
-                speakText("詳細情報を調べています。少々お待ちください。");
-                if (ws && ws.readyState === WebSocket.OPEN && currentLat !== null && currentLon !== null) {
-                    ws.send(JSON.stringify({
-                        ask_details: true,
-                        destination: detailsTarget,
-                        lat: currentLat,
-                        lon: currentLon,
-                        epoch: navEpoch
-                    }));
-                }
+            if (isDetailCmd) {
+                setNavMode(true);
+                requestPlaceDetails({ name: detailsTarget || currentDestination || "現在地", lat: currentLat, lon: currentLon }, isConfirmed ? 'split' : 'full');
                 return;
             }
 
@@ -2652,7 +2906,6 @@
         if (data.type === "translation_result") {
             setTranslationLoadingState(false);
             if (data.error) {
-                // エラー文は「〜と書いてあります」を付けずにそのまま案内する
                 const errMsg = data.translated_text || "翻訳できませんでした。もう一度お試しください。";
                 updateTranslationCards(errMsg, "");
                 speakText(errMsg);
@@ -2672,8 +2925,11 @@
         }
 
         if (data.type === "detail_info") {
-            if (data.nav_msg) document.getElementById('navMsg').innerText = data.nav_msg;
-            if (data.speech_msg) speakText(data.speech_msg);
+            const mode = data.detail_mode || (isConfirmed ? 'split' : 'full');
+            const title = data.place_name || detailsTarget || currentDestination || "詳細情報";
+            const body = data.detail_text || data.speech_msg || data.nav_msg || "情報が見つかりませんでした。";
+            showDetailPanel(title, body, mode);
+            if (data.speech_msg) speakText(data.speech_msg, { allowBargeIn: mode === 'full' });
             return;
         }
 
