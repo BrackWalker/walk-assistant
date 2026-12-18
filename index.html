@@ -2458,7 +2458,6 @@
         return (
             normalizedText.includes("詳しく教えて") ||
             normalizedText.includes("くわしくおしえて") ||
-            normalizedText.includes("詳しく") ||
             normalizedText.includes("詳細を教えて") ||
             normalizedText.includes("詳細教えて") ||
             normalizedText.includes("位置について") ||
@@ -2580,6 +2579,7 @@
 
         rec.onstart = () => {
             isRecognizing = true;
+            wakeResetDone = false;
             lastMicActivityTime = Date.now();
         };
 
@@ -2682,7 +2682,6 @@
             const isCloseCmd = isCloseDetailCommand(normalizedText);
             const hasDetailCand = currentCandidates.length > 0 && !isConfirmed && matchCandidateDetailFromSpeech(rawText, lastResult) > 0;
 
-            // 詳細質問・航空写真・閉じるコマンドの時は、ナビをキャンセルしない
             if (matchFound && !wakeResetDone && !aerialCmd && !isDetailCmd && !isCloseCmd && !hasDetailCand) {
                 wakeResetDone = true;
                 cancelAllOperations();
@@ -2691,6 +2690,29 @@
             if (!isFinal) return;
             wakeResetDone = false;
 
+            // 1. 候補選択中の「1について教えて」など
+            if (currentCandidates.length > 0 && !isConfirmed) {
+                const detailId = matchCandidateDetailFromSpeech(rawText, lastResult);
+                if (detailId) {
+                    const found = currentCandidates.find(c => c.id === detailId);
+                    if (found) {
+                        stopSpeaking();
+                        requestPlaceDetails(found, 'full');
+                        return;
+                    }
+                }
+            }
+
+            // 2. 案内中の「詳しく教えて」など（案内継続＋半分分割）
+            if (isNavActive && isConfirmed && isDetailCmd) {
+                requestPlaceDetails(
+                    confirmedSelection || { name: currentDestination, lat: currentDestLat, lon: currentDestLon },
+                    'split'
+                );
+                return;
+            }
+
+            // 3. 閉じるコマンド
             if (isCloseCmd) {
                 hideDetailPanel();
                 speakText("詳細情報を閉じました。");
@@ -2705,28 +2727,6 @@
             if (aerialCmd === "off") {
                 setAerialPhoto(false);
                 speakText("既存のマップに戻しました。");
-                return;
-            }
-
-            // 候補選択中の「1について教えて」など（ウェイクワード有無どちらでもOK）
-            if (currentCandidates.length > 0 && !isConfirmed) {
-                const detailId = matchCandidateDetailFromSpeech(rawText, lastResult);
-                if (detailId) {
-                    const found = currentCandidates.find(c => c.id === detailId);
-                    if (found) {
-                        stopSpeaking();
-                        requestPlaceDetails(found, 'full');
-                        return;
-                    }
-                }
-            }
-
-            // 案内中の「詳しく教えて」など（ウェイクワード有無どちらでもOK・案内継続＋半分分割）
-            if (isNavActive && isConfirmed && isDetailCmd) {
-                requestPlaceDetails(
-                    confirmedSelection || { name: currentDestination, lat: currentDestLat, lon: currentDestLon },
-                    'split'
-                );
                 return;
             }
 
@@ -2823,6 +2823,7 @@
 
         rec.onerror = (e) => {
             isRecognizing = false;
+            wakeResetDone = false;
             console.warn("Speech Error:", e.error);
             if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
                 document.getElementById('micStatus').innerText = "⚠️ マイクが許可されていません（HTTPS接続と権限を確認）";
@@ -2835,6 +2836,7 @@
 
         rec.onend = () => {
             isRecognizing = false;
+            wakeResetDone = false;
             if (!isSpeaking || isSpeakingCandidateList) {
                 scheduleMicRestart(140);
             }
