@@ -1435,6 +1435,14 @@
         }
     }
 
+    function formatDistMeters(meters) {
+        if (meters === null || meters === undefined || isNaN(meters)) return "";
+        if (meters < 1000) {
+            return `${Math.round(meters)}m`;
+        }
+        return `${(meters / 1000).toFixed(1)}km`;
+    }
+
     function requestPlaceDetails(targetItem, mode) {
         if (!ws || ws.readyState !== WebSocket.OPEN) {
             speakText("サーバーに接続されていません。");
@@ -1449,18 +1457,15 @@
             return;
         }
 
-        // 案内中や候補一覧で表示している距離をそのまま引き継ぐ
+        // 最終の目的地までの距離をそのまま渡す
         let passedDistStr = "";
         if (targetItem && targetItem.distance_str) {
             passedDistStr = String(targetItem.distance_str);
-        } else if (isConfirmed) {
-            const navMsgText = document.getElementById('navMsg')?.innerText || "";
-            // 「約」の有無、スペース、m/km/メートル/キロ すべてに対応
-            const m = navMsgText.match(/(?:約|あと|残り)?\s*([0-9]+(?:\.[0-9]+)?)\s*(km|m|キロ|メートル)/i);
-            if (m) {
-                const unit = m[2].toLowerCase() === "キロ" ? "km" : (m[2] === "メートル" ? "m" : m[2].toLowerCase());
-                passedDistStr = `${m[1]}${unit}`;
-            }
+        } else if (isConfirmed && currentLat !== null && currentLon !== null && currentDestLat !== null && currentDestLon !== null) {
+            const finalDistM = (typeof nextWaypointDist === "number" && !isNaN(nextWaypointDist))
+                ? nextWaypointDist
+                : distMeters(currentLat, currentLon, currentDestLat, currentDestLon);
+            passedDistStr = formatDistMeters(finalDistM);
         }
 
         detailsTarget = targetName;
