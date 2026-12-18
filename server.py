@@ -855,6 +855,6 @@ async def websocket_endpoint(websocket: WebSocket):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), ws_max_size=MAX_WS_MESSAGE_CHARS)
-```[cite: 7]
+
 
 変更点は `fetch_place_details` への `override_dist_str: str = ""` 追加（と `if override_dist_str:` の優先分岐）および、`websocket_endpoint` の `if ask_details:` 内で `override_dist = str(data.get("distance_str", "") or "")` を渡している2箇所のみです[cite: 7]。
